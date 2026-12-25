@@ -104,6 +104,27 @@ if ($XegeLibsPath) {
     }
 }
 
+# The installer is a Windows-only distribution. Fail before assembling an
+# incomplete payload; never silently reuse an older or cross-platform library.
+$WindowsLibDirs = @("msvc", "mingw64", "codeblocks", "redpanda")
+$RequiredPayload = @(
+    "include\ege.h", "include\graphics.h", "include\ege\types.h",
+    "include\ege\stdint.h", "include\ege\egecontrolbase.h", "include\ege\button.h",
+    "include\ege\label.h", "include\ege\sys_edit.h", "include\ege\fps.h",
+    "include\ege\camera_capture.h",
+    "lib\msvc\x86\graphics.lib", "lib\msvc\x86\graphicsd.lib",
+    "lib\msvc\x64\graphics.lib", "lib\msvc\x64\graphicsd.lib",
+    "lib\mingw64\libgraphics.a", "lib\codeblocks\libgraphics.a",
+    "lib\redpanda\libgraphics.a"
+)
+foreach ($relativePath in $RequiredPayload) {
+    $file = Join-Path $EgeLibsDir $relativePath
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or
+        (Get-Item -LiteralPath $file).Length -le 0) {
+        throw "Incomplete XEGE Windows SDK payload: $relativePath"
+    }
+}
+
 # 从 xege_libs/version.txt 读取 EGE 库版本号
 $VersionSource = "default"
 if (-not $Version) {
@@ -262,35 +283,12 @@ try {
     New-Item -ItemType Directory -Path $LibsDir | Out-Null
     
     Copy-Item "$EgeLibsDir\include" "$LibsDir\include" -Recurse
-    Copy-Item "$EgeLibsDir\lib" "$LibsDir\lib" -Recurse
-    
-    # Windows 专用安装包，移除非 Windows 平台的库目录
-    $NonWindowsLibs = @("macOS", "mingw-w64-debian")
-    foreach ($libDir in $NonWindowsLibs) {
-        $pathToRemove = Join-Path (Join-Path $LibsDir "lib") $libDir
-        if (Test-Path $pathToRemove) {
-            Log "  Removing non-Windows library: $libDir"
-            Remove-Item -Recurse -Force $pathToRemove
-        }
+    $WindowsLibPath = Join-Path $LibsDir "lib"
+    New-Item -ItemType Directory -Path $WindowsLibPath | Out-Null
+    foreach ($libDir in $WindowsLibDirs) {
+        Copy-Item -LiteralPath (Join-Path (Join-Path $EgeLibsDir "lib") $libDir) -Destination $WindowsLibPath -Recurse
     }
-    
-    # 移除不再支持的 VS2010-2015 库文件
-    $UnsupportedVSLibs = @("vs2010", "vs2012", "vs2013", "vs2015", "vc2015")
-    foreach ($libDir in $UnsupportedVSLibs) {
-        $pathToRemove = Join-Path (Join-Path $LibsDir "lib") $libDir
-        if (Test-Path $pathToRemove) {
-            Log "  Removing unsupported VS library: $libDir"
-            Remove-Item -Recurse -Force $pathToRemove
-        }
-    }
-    
-    # 移除 Dev-C++ 32位库文件（仅支持 64 位编译）
-    $devCpp32Path = Join-Path (Join-Path $LibsDir "lib") "devcpp\32"
-    if (Test-Path $devCpp32Path) {
-        Log "  Removing Dev-C++ 32-bit library (unsupported)"
-        Remove-Item -Recurse -Force $devCpp32Path
-    }
-    
+
     # 创建版本信息文件
     @"
 EGE Installer

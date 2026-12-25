@@ -36,7 +36,7 @@
   - Visual Studio 2017-2026
   - MinGW-w64 / MSYS2
   - Red Panda C++、CLion
-  - Dev-C++ 5.11+、Code::Blocks 20.03+
+  - Code::Blocks 20.03+（自带编译器时须为 64 位）
 
 ---
 
@@ -363,7 +363,9 @@ Red Panda C++ 已经内置了 EGE 图形库，开箱即用。本安装器将 EGE
 
 ---
 
-### Dev-C++
+### Dev-C++（旧版 SDK）
+
+> 26.12 安装包不包含 Dev-C++ 专用库；检测到此环境时会禁用安装，以免覆盖原有头文件。以下仅适用于对应的旧版 SDK / 安装器。
 
 #### 📌 支持版本
 
@@ -433,7 +435,7 @@ Red Panda C++ 已经内置了 EGE 图形库，开箱即用。本安装器将 EGE
 
 #### 📌 支持版本
 
-- ✅ MinGW-w64 所有版本（32/64 位）
+- ✅ 64 位 MinGW-w64（当前安装包不提供 32 位库）
 - ✅ MSYS2 中的 MinGW
 - ✅ 独立 MinGW 安装
 

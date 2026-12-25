@@ -18,6 +18,9 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
+      - name: Run installer contract tests
+        run: node --test tests/installer-contract.test.js
+
       - name: Setup development environment
         run: |
           # 使用 setup.ps1 自动准备开发环境

@@ -6,7 +6,7 @@ Installer for [EGE (Easy Graphics Engine)](https://github.com/x-ege/xege) - conf
 
 - **UI**: HTA + JScript
 - **Packaging**: NSIS (Nullsoft Scriptable Install System)
-- **Supported IDEs**: Visual Studio 2017-2026, MinGW-w64/MSYS2, Dev-C++, Code::Blocks, Red Panda C++, CLion
+- **Supported IDEs**: Visual Studio 2017-2026, 64-bit MinGW-w64/MSYS2, Code::Blocks, Red Panda C++, CLion
 
 ## Key Files
 
@@ -24,8 +24,8 @@ Library files in sibling directory `../xege_libs/`:
 - `version.txt` - EGE library version
 - `include/` - Headers (ege.h, graphics.h)
 - `lib/msvc/` - VS2017-2026 unified library (x64/x86)
-- `lib/mingw64/`, `lib/mingw32/` - MinGW libraries
-- `lib/redpanda/`, `lib/devcpp/`, `lib/codeblocks/` - IDE-specific libraries
+- `lib/mingw64/libgraphics.a` - flat 64-bit MinGW library
+- `lib/redpanda/`, `lib/codeblocks/` - IDE-specific 64-bit libraries
 
 **Note**: VS2017+ use unified `msvc/` directory for 60% size reduction (binary compatible across v141-v143+ toolsets)
 

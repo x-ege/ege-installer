@@ -1,0 +1,169 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path').win32;
+const vm = require('node:vm');
+const test = require('node:test');
+
+const sdk = 'C:\\candidate-sdk';
+const include = sdk + '\\include';
+const lib = sdk + '\\lib';
+const source = fs.readFileSync(require('node:path').join(__dirname, '../src/installer.js'), 'utf8');
+const uiSource = fs.readFileSync(require('node:path').join(__dirname, '../src/ui.js'), 'utf8');
+
+function fixture() {
+  const files = new Map(), folders = new Set(), writes = [], alerts = [];
+  const norm = p => path.normalize(p).toLowerCase();
+  function folder(p) {
+    const n = norm(p);
+    if (folders.has(n)) return;
+    folders.add(n);
+    if (path.dirname(n) !== n) folder(path.dirname(n));
+  }
+  function file(p, size = 1) {
+    folder(path.dirname(p));
+    files.set(norm(p), size);
+  }
+  [include + '\\ege.h', include + '\\graphics.h', include + '\\ege\\types.h',
+    ...['stdint.h', 'egecontrolbase.h', 'button.h', 'label.h', 'sys_edit.h', 'fps.h', 'camera_capture.h'].map(h => include + '\\ege\\' + h),
+    lib + '\\mingw64\\libgraphics.a', lib + '\\codeblocks\\libgraphics.a',
+    lib + '\\redpanda\\libgraphics.a',
+    lib + '\\msvc\\x86\\graphics.lib', lib + '\\msvc\\x86\\graphicsd.lib',
+    lib + '\\msvc\\x64\\graphics.lib', lib + '\\msvc\\x64\\graphicsd.lib'
+  ].forEach(p => file(p));
+
+  const fso = {
+    FolderExists: p => folders.has(norm(p)),
+    FileExists: p => files.has(norm(p)),
+    GetFile: p => ({ Size: files.get(norm(p)) }),
+    GetFolder: p => ({ Files: [...files.keys()].filter(f => path.dirname(f) === norm(p)).map(Path => ({ Path })), SubFolders: [] }),
+    GetFileName: p => path.basename(p),
+    GetParentFolderName: p => path.dirname(p),
+    CreateFolder: p => { writes.push(['mkdir', norm(p)]); folder(p); },
+    CopyFile: (src, dest) => { writes.push(['file', norm(src), norm(dest)]); file(dest, files.get(norm(src))); },
+    CopyFolder: (src, dest) => { writes.push(['folder', norm(src), norm(dest)]); folder(dest); },
+    DeleteFolder: p => writes.push(['deleteFolder', norm(p)]),
+    DeleteFile: p => writes.push(['deleteFile', norm(p)])
+  };
+  function Enumerator(items) {
+    let i = 0;
+    this.atEnd = () => i >= items.length;
+    this.moveNext = () => { i++; };
+    this.item = () => items[i];
+  }
+  const context = vm.createContext({
+    ActiveXObject: function(name) { return name === 'Scripting.FileSystemObject' ? fso : {}; },
+    Enumerator,
+    window: { log() {} },
+    document: { getElementById: () => ({}) },
+    alert: text => alerts.push(text),
+    libsPath: sdk
+  });
+  vm.runInContext(source, context);
+  function env(type, name, root = 'C:\\compiler') {
+    folder(root + '\\include');
+    folder(root + '\\lib');
+    return { type, name, path: root, found: true, includePath: root + '\\include', libPath: root + '\\lib' };
+  }
+  function install(ide) {
+    let result;
+    context.Installer.install([ide], () => {}, (success, message) => { result = { success, message }; }, sdk);
+    return result;
+  }
+  return { context, files, folders, writes, alerts, norm, folder, file, env, install, remove: p => files.delete(norm(p)) };
+}
+
+test('flat MinGW-w64 payload installs library and headers to the right directory', () => {
+  const f = fixture();
+  const ide = f.env('mingw', 'MinGW-w64');
+  assert.equal(f.context.Installer.getInstallIssue(ide, sdk), '');
+  assert.equal(f.install(ide).success, true);
+  assert.ok(f.writes.some(w => w[0] === 'file' && w[1] === f.norm(lib + '\\mingw64\\libgraphics.a') && w[2] === f.norm(ide.libPath + '\\libgraphics.a')));
+  assert.ok(!f.writes.some(w => w.some(p => String(p).includes('mingw64\\x64'))));
+});
+
+test('legacy Dev-C++ and MinGW32, unsupported VS and 32-bit Red Panda make no writes', () => {
+  const f = fixture();
+  const cases = [
+    f.env('devcpp', 'Dev-C++'), f.env('mingw', 'MSYS2 MinGW32'),
+    { ...f.env('vs-legacy', 'Visual Studio 2015'), supported: false },
+    f.env('redpanda', 'Red Panda C++', 'C:\\RedPanda\\MinGW32')
+  ];
+  for (const ide of cases) {
+    assert.notEqual(f.context.Installer.getInstallIssue(ide, sdk), '');
+    assert.equal(f.install(ide).success, false);
+  }
+  assert.deepEqual(f.writes, []);
+});
+
+test('missing or empty library and required header fail before copying any headers', () => {
+  for (const missing of [lib + '\\mingw64\\libgraphics.a', include + '\\ege.h', include + '\\graphics.h', include + '\\ege\\types.h']) {
+    const f = fixture();
+    const ide = f.env('mingw', 'MinGW-w64');
+    f.remove(missing);
+    assert.equal(f.install(ide).success, false, missing);
+    assert.deepEqual(f.writes, [], missing);
+  }
+  const f = fixture();
+  f.file(lib + '\\mingw64\\libgraphics.a', 0);
+  assert.equal(f.install(f.env('mingw', 'MinGW-w64')).success, false);
+  assert.deepEqual(f.writes, []);
+});
+
+test('missing destination directory prevents partial writes', () => {
+  const f = fixture();
+  const ide = f.env('mingw', 'MinGW-w64');
+  f.folders.delete(f.norm(ide.libPath));
+  assert.equal(f.install(ide).success, false);
+  assert.deepEqual(f.writes, []);
+});
+
+test('MSVC Release and Debug libraries are installed into separate architectures', () => {
+  const f = fixture();
+  const ide = { ...f.env('vs', 'Visual Studio 2026'), msvcPath: 'C:\\compiler' };
+  f.folder(ide.libPath + '\\x86');
+  f.folder(ide.libPath + '\\amd64');
+  assert.equal(f.context.Installer.getInstallIssue(ide, sdk), '');
+  assert.equal(f.install(ide).success, true);
+  for (const filename of ['graphics.lib', 'graphicsd.lib']) {
+    assert.ok(f.writes.some(w => w[0] === 'file' && w[1] === f.norm(lib + '\\msvc\\x86\\' + filename) && w[2] === f.norm(ide.libPath + '\\x86\\' + filename)));
+    assert.ok(f.writes.some(w => w[0] === 'file' && w[1] === f.norm(lib + '\\msvc\\x64\\' + filename) && w[2] === f.norm(ide.libPath + '\\amd64\\' + filename)));
+  }
+});
+
+test('MSVC missing one architecture or debug lib cannot overwrite headers or install only half', () => {
+  const f = fixture();
+  const ide = { ...f.env('vs', 'Visual Studio 2026'), msvcPath: 'C:\\compiler' };
+  f.folder(ide.libPath + '\\x86');
+  assert.equal(f.install(ide).success, false);
+  assert.deepEqual(f.writes, []);
+  f.folder(ide.libPath + '\\x64');
+  f.remove(lib + '\\msvc\\x64\\graphicsd.lib');
+  assert.equal(f.install(ide).success, false);
+  assert.deepEqual(f.writes, []);
+});
+
+test('CodeBlocks with no bundled compiler remains template-only; missing supported payload blocks full install', () => {
+  const f = fixture();
+  const templateOnly = { type: 'codeblocks', name: 'CodeBlocks', path: 'C:\\cb', found: true, includePath: '', libPath: '' };
+  assert.equal(f.context.Installer.getInstallIssue(templateOnly, sdk), '');
+  const ide = f.env('codeblocks', 'CodeBlocks');
+  f.remove(lib + '\\codeblocks\\libgraphics.a');
+  assert.equal(f.install(ide).success, false);
+  assert.deepEqual(f.writes, []);
+});
+
+test('UI disables unavailable install and rechecks on programmatic activation', () => {
+  const f = fixture();
+  // Deliberately omit Detector to avoid triggering real HTA discovery.
+  vm.runInContext(uiSource, f.context);
+  const ide = f.env('devcpp', 'Dev-C++');
+  const html = f.context.renderIDEItem(ide, 0, true);
+  assert.match(html, /btn-install[^>]*disabled/);
+  assert.match(html, /不再提供 Dev-C\+\+ 专用库/);
+  f.context.detectedIDEs = [ide];
+  f.context.doInstall(0, true);
+  assert.equal(f.alerts.length, 1);
+  assert.deepEqual(f.writes, []);
+  const supported = f.env('mingw', 'MinGW-w64');
+  assert.doesNotMatch(f.context.renderIDEItem(supported, 0, true), /btn-install[^>]*disabled/);
+});

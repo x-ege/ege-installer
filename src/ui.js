@@ -486,8 +486,18 @@ function renderIDEList() {
 /**
  * 渲染单个IDE项
  */
+function installIssueForIDE(ide) {
+  return Installer.getInstallIssue(ide, (typeof libsPath !== 'undefined' && libsPath) || Installer.getEgeLibsPath());
+}
+
+function escapeInstallIssue(value) {
+  return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
 function renderIDEItem(ide, index, isFound) {
   var statusClass, statusText;
+  var installIssue = ide.found ? installIssueForIDE(ide) : '';
   var prefix = isFound ? 'found' : 'notfound';
 
   if (!ide.found) {
@@ -518,6 +528,10 @@ function renderIDEItem(ide, index, isFound) {
     html += '<span class="cb-warning-icon" title="此 Code::Blocks 未自带编译器，将只安装项目模板">无编译器</span>';
   }
   html += '</div>';
+  if (installIssue) {
+    html += '<div class="ide-path" title="' + escapeInstallIssue(installIssue) +
+      '">' + escapeInstallIssue(installIssue) + '</div>';
+  }
   // 对于有 msvcPath 的项（不同工具集），显示完整工具集路径；否则显示 IDE 路径
   var displayPath = ide.msvcPath || ide.path || '未安装';
   html += '<div class="ide-path">' + displayPath + '</div>';
@@ -531,7 +545,7 @@ function renderIDEItem(ide, index, isFound) {
   html += '<div class="ide-actions">';
 
   // 使用说明按钮（CodeBlocks、Dev-C++、Red Panda 始终显示，无论是否安装）
-  if (hasUsageGuide) {
+  if (hasUsageGuide && !installIssue) {
     html += '<button class="btn btn-guide" onclick="showUsageGuide(' + index + ', ' + isFound + ')">使用说明</button>';
   }
 
@@ -540,7 +554,7 @@ function renderIDEItem(ide, index, isFound) {
     html += '<button class="btn btn-guide" onclick="showUnsupportedVSGuide()">安装说明</button>';
   } else {
     // 支持的版本：显示安装/重新安装和卸载按钮
-    var installDisabled = !ide.found ? 'disabled' : '';
+    var installDisabled = (!ide.found || installIssue) ? 'disabled' : '';
     var installBtnText = (ide.egeInstalled && ide.found) ? '重新安装' : '安装';
     var installBtnTitle = (ide.egeInstalled && ide.found) ? '点击可重新安装 EGE 库' : '安装 EGE 库到此开发环境';
 
@@ -619,19 +633,12 @@ function checkCodeBlocksInstallWarning(ide) {
   // Code::Blocks 无编译器的特殊处理
   if (ide.type === 'codeblocks' && (!ide.includePath || !ide.libPath)) {
     // 检测是否有可用的 MinGW
-    var mingw64Found = false;
-    var mingw32Found = false;
     var mingwNames = [];
 
     for (var i = 0; i < detectedIDEs.length; i++) {
       var item = detectedIDEs[i];
-      if (item.type === 'mingw' && item.found) {
+      if (item.type === 'mingw' && item.found && !installIssueForIDE(item)) {
         mingwNames.push(item.name);
-        if (item.name.toLowerCase().indexOf('mingw64') >= 0) {
-          mingw64Found = true;
-        } else if (item.name.toLowerCase().indexOf('mingw32') >= 0) {
-          mingw32Found = true;
-        }
       }
     }
 
@@ -639,7 +646,7 @@ function checkCodeBlocksInstallWarning(ide) {
     msg += '此 Code::Blocks 未自带 MinGW 编译器。\n';
     msg += '本次安装将只能配置项目模板，无法安装 EGE 库文件。\n\n';
 
-    if (mingw64Found || mingw32Found) {
+    if (mingwNames.length > 0) {
       msg += '✅ 检测到以下编译器：\n';
       for (var j = 0; j < mingwNames.length; j++) {
         msg += '   • ' + mingwNames[j] + '\n';
@@ -669,6 +676,11 @@ var pendingClionInstall = null;
 function doInstall(index, isFound) {
   var ide = isFound ? detectedIDEs[index] : notFoundIDEs[index];
   if (!ide || !ide.found) return;
+  var issue = installIssueForIDE(ide);
+  if (issue) {
+    alert('无法安装：' + issue);
+    return;
+  }
 
   // 如果已安装，弹出重新安装确认
   if (ide.egeInstalled) {
@@ -695,6 +707,11 @@ function doInstall(index, isFound) {
 function proceedWithInstall(index, isFound) {
   var ide = isFound ? detectedIDEs[index] : notFoundIDEs[index];
   if (!ide || !ide.found) return;
+  var issue = installIssueForIDE(ide);
+  if (issue) {
+    alert('无法安装：' + issue);
+    return;
+  }
 
   // Code::Blocks 特殊检查
   if (!checkCodeBlocksInstallWarning(ide)) {

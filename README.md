@@ -10,7 +10,7 @@ Modern installer for [EGE (Easy Graphics Engine)](https://github.com/x-ege/xege)
 ## ✨ Features
 
 - 🔍 **Smart Detection** - Automatically detects installed IDEs using registry, vswhere, and filesystem scanning
-- 🎯 **Wide Compatibility** - Supports Visual Studio, MinGW, Red Panda, Dev-C++, Code::Blocks, CLion
+- 🎯 **Wide Compatibility** - Supports Visual Studio, 64-bit MinGW, Red Panda, Code::Blocks, CLion
 - 🔄 **Install & Uninstall** - One-click installation and removal with complete cleanup support
 - 📦 **Project Templates** - Pre-configured CodeBlocks project templates with automatic linker setup
 - 📚 **Usage Guide** - Interactive usage instructions displayed after installation
@@ -25,11 +25,13 @@ Modern installer for [EGE (Easy Graphics Engine)](https://github.com/x-ege/xege)
 | IDE | Detection Methods | Library Support | Notes |
 | ----- | ------------------ | ----------------- | ------- |
 | **Visual Studio** | vswhere + Registry | VS 2017-2026 | x86/x64 auto-detection, VS2017+ use unified msvc library |
-| **MinGW-w64** | Filesystem Scan | MSYS2, Standalone | Support for 32/64-bit variants |
+| **MinGW-w64** | Filesystem Scan | MSYS2, Standalone | 64-bit only in the current SDK |
 | **Red Panda C++** | Predefined Paths | Dedicated Library | Independent IDE with built-in MinGW |
 | **CLion** | Toolbox + Direct Install | Shared with Red Panda | Toolbox/Direct installation |
-| **Dev-C++** | Predefined Paths | Embarcadero, Legacy | 64-bit only, standard variants |
+| **Dev-C++** | Predefined Paths | Historical SDK only | Detected, but current installer will not overwrite this environment |
 | **[Code::Blocks](https://www.codeblocks.org/downloads/binaries/)** | Predefined Paths | Latest | MinGW bundled version |
+
+The installer validates the target and checks the required SDK headers and Release/Debug libraries before installing. The current Windows-only package contains the four library families shown below; Dev-C++ and 32-bit MinGW remain available through older SDK releases, not this package.
 
 ## 📦 Tech Stack
 
@@ -191,12 +193,20 @@ xege_libs/
 │   ├── msvc/             # Visual Studio 2017-2026 (unified)
 │   │   ├── x64/
 │   │   └── x86/
-│   ├── mingw32/          # MinGW 32-bit
 │   ├── mingw64/          # MinGW 64-bit
 │   ├── redpanda/         # Red Panda & CLion
-│   ├── devcpp/           # Dev-C++
 │   └── codeblocks/       # Code::Blocks
 ```
+
+## 🧪 Installer contract tests
+
+Run the mock filesystem / UI contract tests with Node.js 20+ (no dependencies):
+
+```sh
+node --test tests/installer-contract.test.js
+```
+
+These tests do not replace a Windows HTA / NSIS GUI installation test.
 
 ## 🔍 Manual Scan Feature
 

@@ -630,7 +630,8 @@ var Installer = (function () {
     },
     "mingw": function (ide) {
       if (ide.name.indexOf("64") >= 0) {
-        return { "x64": "mingw64" };
+        // Current SDK packages MinGW-w64 libraries directly under lib/mingw64.
+        return { "default": "mingw64" };
       } else {
         return { "x86": "mingw32" };
       }
@@ -850,11 +851,99 @@ var Installer = (function () {
   }
 
   /**
+   * Resolve all source/destination library directories before writing anything.
+   * Only MSVC uses architecture subdirectories in the current SDK.
+   */
+  function getLibraryDirectory(ide, arch, libDir, egeLibsPath) {
+    var src = egeLibsPath + "\\lib\\" + libDir;
+    if (arch !== "default") {
+      src += "\\" + arch;
+    }
+
+    var dest = ide.libPath;
+    if (ide.type.indexOf("vs") >= 0) {
+      if (arch === "x64" && !fso.FolderExists(dest + "\\x64") &&
+          fso.FolderExists(dest + "\\amd64")) {
+        dest += "\\amd64";
+      } else {
+        dest += "\\" + arch;
+      }
+    }
+    return { src: src, dest: dest };
+  }
+
+  function hasLibraryFile(path) {
+    return fso.FileExists(path) && fso.GetFile(path).Size > 0;
+  }
+
+  /**
+   * Check per-IDE support and completeness before touching existing headers,
+   * templates or binaries. A disabled/failed install must leave the IDE intact.
+   */
+  function getInstallIssue(ide, egeLibsPath) {
+    try {
+      if (!ide || !ide.found) return "未检测到开发环境";
+      if (ide.supported === false || ide.type === "vs-legacy") {
+        return "此 Visual Studio 版本不支持，新版 SDK 需 VS2017+";
+      }
+      if (ide.type === "devcpp") {
+        return "本版 SDK 不再提供 Dev-C++ 专用库，请使用旧版 SDK";
+      }
+      if (ide.type === "mingw" && (ide.name || "").indexOf("64") < 0) {
+        return "本版仅提供 64 位 MinGW 库";
+      }
+      if (ide.type !== "vs" && /(^|\\)(mingw32|i686[^\\]*)(\\|$)/i.test(ide.libPath || "")) {
+        return "本版仅提供 64 位 MinGW 库";
+      }
+
+      // Code::Blocks without a bundled compiler intentionally supports
+      // template-only installation (no headers or libraries are modified).
+      if (ide.type === "codeblocks" && (!ide.includePath || !ide.libPath)) {
+        return "";
+      }
+
+      var mapping = libDirMapping[ide.type];
+      if (!mapping) return "不支持的 IDE 类型: " + ide.type;
+      var srcInclude = egeLibsPath + "\\include";
+      var headers = ["ege.h", "graphics.h", "ege\\types.h", "ege\\stdint.h",
+        "ege\\egecontrolbase.h", "ege\\button.h", "ege\\label.h", "ege\\sys_edit.h",
+        "ege\\fps.h", "ege\\camera_capture.h"];
+      for (var i = 0; i < headers.length; i++) {
+        if (!hasLibraryFile(srcInclude + "\\" + headers[i])) {
+          return "SDK 头文件缺失或为空: " + headers[i];
+        }
+      }
+      if (!isValidInstallPath(ide.includePath) || !fso.FolderExists(ide.includePath) ||
+          !isValidInstallPath(ide.libPath) || !fso.FolderExists(ide.libPath)) {
+        return "IDE 头文件或库目标路径不存在";
+      }
+
+      var dirs = mapping(ide);
+      for (var arch in dirs) {
+        if (!dirs.hasOwnProperty(arch)) continue;
+        var paths = getLibraryDirectory(ide, arch, dirs[arch], egeLibsPath);
+        if (!fso.FolderExists(paths.dest)) return "目标库目录不存在: " + paths.dest;
+        if (ide.type === "vs") {
+          if (!hasLibraryFile(paths.src + "\\graphics.lib") ||
+              !hasLibraryFile(paths.src + "\\graphicsd.lib")) {
+            return "SDK MSVC Release/Debug 库缺失或为空: " + paths.src;
+          }
+        } else {
+          if (!hasLibraryFile(paths.src + "\\libgraphics.a")) {
+            return "SDK 库缺失或为空: " + paths.src;
+          }
+        }
+      }
+      return "";
+    } catch (e) {
+      return "无法验证 SDK 或目标开发环境: " + e.message;
+    }
+  }
+
+  /**
    * 安装库文件到指定 IDE
    */
   function installLibs(ide, egeLibsPath) {
-    var srcLib = egeLibsPath + "\\lib";
-
     log("安装库文件...", "info");
 
     // 根据 IDE 类型确定使用哪个库目录
@@ -871,12 +960,10 @@ var Installer = (function () {
     var skippedCount = 0;
 
     for (var arch in libDirs) {
-      var srcLibDir = srcLib + "\\" + libDirs[arch];
-
-      // 处理架构子目录
-      if (arch !== "default") {
-        srcLibDir += "\\" + arch;
-      }
+      if (!libDirs.hasOwnProperty(arch)) continue;
+      var paths = getLibraryDirectory(ide, arch, libDirs[arch], egeLibsPath);
+      var srcLibDir = paths.src;
+      var destLibDir = paths.dest;
 
       log("  使用库目录: " + srcLibDir + " (" + libDirs[arch] + "/" + arch + ")", "info");
 
@@ -886,30 +973,12 @@ var Installer = (function () {
         continue;
       }
 
-      // 确定目标库目录
-      var destLibDir = ide.libPath;
-
       // 安全检查：验证目标路径有效性
-      if (!isValidInstallPath(destLibDir)) {
-        log("  错误: 库文件目标路径无效或为空: [" + (destLibDir || "(空)") + "]", "error");
-        log("  该 IDE 可能未正确配置 lib 路径，请检查 IDE 安装", "error");
+      if (!isValidInstallPath(destLibDir) || !fso.FolderExists(destLibDir)) {
+        log("  错误: 库文件目标路径无效或不存在: [" + (destLibDir || "(空)") + "]", "error");
         hasError = true;
         continue;
       }
-
-      if (ide.type.indexOf("vs") >= 0) {
-        // Visual Studio libs 通常按架构在子目录
-        if (arch === "x86" && fso.FolderExists(ide.libPath + "\\x86")) {
-          destLibDir = ide.libPath + "\\x86";
-        } else if (arch === "x64") {
-          if (fso.FolderExists(ide.libPath + "\\x64")) {
-            destLibDir = ide.libPath + "\\x64";
-          } else if (fso.FolderExists(ide.libPath + "\\amd64")) {
-            destLibDir = ide.libPath + "\\amd64";
-          }
-        }
-      }
-      // Dev-C++ 使用默认的 ide.libPath (MinGW64\lib)，仅支持 64-bit
 
       // 复制库文件
       var libFiles = getFiles(srcLibDir);
@@ -1196,6 +1265,12 @@ var Installer = (function () {
     log("", "");
     log("=== 安装到 " + ide.name + " ===", "info");
     log("路径: " + ide.path, "info");
+
+    var issue = getInstallIssue(ide, egeLibsPath);
+    if (issue) {
+      log("拒绝安装（未修改任何文件）: " + issue, "error");
+      return false;
+    }
 
     var baseProgress = (currentIndex / totalCount) * 100;
     var stepProgress = (1 / totalCount) * 100;
@@ -1510,6 +1585,7 @@ var Installer = (function () {
     install: install,
     uninstall: uninstall,
     getEgeLibsPath: getEgeLibsPath,
+    getInstallIssue: getInstallIssue,
     getCodeBlocksUserTemplateDir: getCodeBlocksUserTemplateDir,
     copyFile: copyFile,
     copyFolder: copyFolder,
