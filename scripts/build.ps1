@@ -145,6 +145,30 @@ if (-not $Version) {
     $VersionSource = "parameter"
 }
 
+# Current 26.12 distribution has independent CLion and Red Panda archives
+# and must carry the complete SDK redistribution/source notices. Preserve the
+# historical 25.11 PR baseline build without pretending it is 26.12.
+$versionPrefix = [regex]::Match($Version, '^\d+\.\d+')
+$RequiresCurrentPayload = $versionPrefix.Success -and ([version]$versionPrefix.Value -ge [version]'26.12')
+$LegalFiles = @("LICENSE", "THIRD_PARTY_NOTICES.md", "source-commit.txt", "source-submodules.txt")
+$LegalDirs = @("licenses", "source")
+if ($RequiresCurrentPayload) {
+    $WindowsLibDirs += "clion"
+    $sourceVersion = [regex]::Match($Version, '^\d+\.\d+\.\d+').Value
+    if (!$sourceVersion) { throw "Current SDK source version invalid: $Version" }
+    $CurrentRequired = @("lib\clion\libgraphics.a") + $LegalFiles +
+        @("source\xege-$sourceVersion-source.tar.gz")
+    foreach ($relativePath in $CurrentRequired) {
+        $file = Join-Path $EgeLibsDir $relativePath
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -le 0) {
+            throw "Incomplete current XEGE SDK or redistribution payload: $relativePath"
+        }
+    }
+    if (-not (Get-ChildItem -LiteralPath (Join-Path $EgeLibsDir "licenses") -File -Recurse)) {
+        throw "Missing third-party license texts"
+    }
+}
+
 $LogFile = Join-Path $ProjectRoot "logs\build.log"
 
 # 初始化日志
@@ -287,6 +311,13 @@ try {
     New-Item -ItemType Directory -Path $WindowsLibPath | Out-Null
     foreach ($libDir in $WindowsLibDirs) {
         Copy-Item -LiteralPath (Join-Path (Join-Path $EgeLibsDir "lib") $libDir) -Destination $WindowsLibPath -Recurse
+    }
+
+    # NSIS recursively extracts libs/, including exact license and source files.
+    if ($RequiresCurrentPayload) {
+        foreach ($relativePath in ($LegalFiles + $LegalDirs)) {
+            Copy-Item -LiteralPath (Join-Path $EgeLibsDir $relativePath) -Destination $LibsDir -Recurse
+        }
     }
 
     # 创建版本信息文件

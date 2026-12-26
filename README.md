@@ -24,14 +24,20 @@ Modern installer for [EGE (Easy Graphics Engine)](https://github.com/x-ege/xege)
 
 | IDE | Detection Methods | Library Support | Notes |
 | ----- | ------------------ | ----------------- | ------- |
-| **Visual Studio** | vswhere + Registry | VS 2017-2026 | x86/x64 auto-detection, VS2017+ use unified msvc library |
+| **Visual Studio** | vswhere + Registry | VS 2019-2026 (MSVC 14.29.30133+) | x86/x64 auto-detection, requires final linker >=14.29.30133 (v142) |
 | **MinGW-w64** | Filesystem Scan | MSYS2, Standalone | 64-bit only in the current SDK |
-| **Red Panda C++** | Predefined Paths | Dedicated Library | Independent IDE with built-in MinGW |
-| **CLion** | Toolbox + Direct Install | Shared with Red Panda | Toolbox/Direct installation |
+| **Red Panda C++** | Predefined Paths | Dedicated GCC11.4 library | Matching 64-bit bundled compiler |
+| **CLion** | Toolbox + Direct Install | Dedicated GCC13.1 library | Toolbox/Direct installation |
 | **Dev-C++** | Predefined Paths | Historical SDK only | Detected, but current installer will not overwrite this environment |
-| **[Code::Blocks](https://www.codeblocks.org/downloads/binaries/)** | Predefined Paths | Latest | MinGW bundled version |
+| **[Code::Blocks](https://www.codeblocks.org/downloads/binaries/)** | Predefined Paths | Dedicated GCC14.2 library | Matching 64-bit bundled compiler |
 
-The installer validates the target and checks the required SDK headers and Release/Debug libraries before installing. The current Windows-only package contains the four library families shown below; Dev-C++ and 32-bit MinGW remain available through older SDK releases, not this package.
+Dedicated bundled-IDE libraries are built for Red Panda GCC 11.4.0, CLion GCC 13.1.0, and Code::Blocks GCC 14.2.0 (64-bit). The installer verifies the matching GCC directory; other toolsets must use a compatible standalone toolchain or build from source. IDE-native project templates/plugins are not installed by this installer except for the Code::Blocks templates.
+
+The current unified MSVC archive was built with v142 (14.29.30133); the actual final linker must be at least that recent. Standalone VS2017/v141 and older v142 servicing versions are blocked. See [Microsoft binary compatibility](https://learn.microsoft.com/en-us/cpp/porting/binary-compat-2015-2017).
+
+The 26.12 package includes the exact SDK license, third-party notices, license texts and corresponding source archive. Click **许可证与源码** to retain the redistribution material before the temporary installer exits.
+
+The installer validates the target and checks the required SDK headers and Release/Debug libraries before installing. The current Windows-only package contains the five library families shown below; Dev-C++ and 32-bit MinGW remain available through older SDK releases, not this package.
 
 ## 📦 Tech Stack
 
@@ -190,11 +196,12 @@ xege_libs/
 │   ├── graphics.h
 │   └── ege/              # EGE internal headers
 ├── lib/
-│   ├── msvc/             # Visual Studio 2017-2026 (unified)
+│   ├── msvc/             # Visual Studio 2019-2026（MSVC 14.29.30133 或更新工具集） (unified)
 │   │   ├── x64/
 │   │   └── x86/
 │   ├── mingw64/          # MinGW 64-bit
-│   ├── redpanda/         # Red Panda & CLion
+│   ├── redpanda/         # Red Panda GCC11.4
+│   ├── clion/            # CLion GCC13.1
 │   └── codeblocks/       # Code::Blocks
 ```
 

@@ -614,7 +614,7 @@ var Installer = (function () {
   // IDE 类型到库目录的映射
   var libDirMapping = {
     "vs": function (ide) {
-      // VS2017+ 统一使用 msvc 目录（xege-sdk 已合并库文件以减少体积）
+      // MSVC v142 14.29.30133+ 统一使用 msvc 目录（xege-sdk 已合并库文件以减少体积）
       return {
         "x86": "msvc",
         "x64": "msvc"
@@ -622,7 +622,7 @@ var Installer = (function () {
     },
     "vs-legacy": function (ide) {
       // VS2010~VS2015 已不再支持（supported: false，正常流程不会走到这里）
-      log("  警告: " + ide.name + " 已不被支持，请升级到 VS2017+", "warning");
+      log("  警告: " + ide.name + " 已不被支持，请升级到 MSVC 14.29.30133 或更新版本", "warning");
       return {
         "x86": "msvc",
         "x64": "msvc"
@@ -648,8 +648,8 @@ var Installer = (function () {
       return { "default": "codeblocks" };
     },
     "clion": function (ide) {
-      // CLion 使用与 Red Panda 相同的库版本
-      return { "default": "redpanda" };
+      // CLion GCC13.1 uses its own ABI-matched archive.
+      return { "default": "clion" };
     }
   };
 
@@ -876,6 +876,16 @@ var Installer = (function () {
     return fso.FileExists(path) && fso.GetFile(path).Size > 0;
   }
 
+  // Check version at the mutation boundary as well as in detector/UI.
+  // Refuse an unknown, v141, or earlier-v142 linker instead of guessing based
+  // on the host VS IDE year. A newer IDE may still contain an old toolset.
+  function isMsvcVersionSupported(version) {
+    var match = /^(\d+)\.(\d+)\.(\d+)(?:\.\d+)?$/.exec(version || "");
+    if (!match) return false;
+    var major = parseInt(match[1], 10), minor = parseInt(match[2], 10), patch = parseInt(match[3], 10);
+    return major > 14 || (major === 14 && (minor > 29 || (minor === 29 && patch >= 30133)));
+  }
+
   /**
    * Check per-IDE support and completeness before touching existing headers,
    * templates or binaries. A disabled/failed install must leave the IDE intact.
@@ -883,9 +893,11 @@ var Installer = (function () {
   function getInstallIssue(ide, egeLibsPath) {
     try {
       if (!ide || !ide.found) return "未检测到开发环境";
-      if (ide.supported === false || ide.type === "vs-legacy") {
-        return "此 Visual Studio 版本不支持，新版 SDK 需 VS2017+";
+      if (ide.type === "vs-legacy" || (ide.type === "vs" &&
+          (ide.supported === false || !isMsvcVersionSupported(ide.msvcVersion)))) {
+        return "当前 SDK 需 MSVC 14.29.30133 (v142) 或更新链接器；旧工具链请使用对应旧版安装器（如 25.11）";
       }
+      if (ide.supported === false) return "此开发环境不受支持";
       if (ide.type === "devcpp") {
         return "本版 SDK 不再提供 Dev-C++ 专用库，请使用旧版 SDK";
       }
@@ -896,10 +908,28 @@ var Installer = (function () {
         return "本版仅提供 64 位 MinGW 库";
       }
 
-      // Code::Blocks without a bundled compiler intentionally supports
-      // template-only installation (no headers or libraries are modified).
+      // Code::Blocks with no bundled compiler can install templates only.
+      // A partially detected compiler is not a valid library target.
+      if (ide.type === "codeblocks" && !ide.includePath && !ide.libPath) return "";
       if (ide.type === "codeblocks" && (!ide.includePath || !ide.libPath)) {
-        return "";
+        return "Code::Blocks 编译器目录不完整，请修复工具链";
+      }
+
+      // Dedicated archives are built for these bundled 64-bit GCC versions.
+      // Determine the actual compiler root without executing user-selected code
+      // in the elevated installer. Unknown/multiple toolsets fail closed.
+      var gccVariants = { "redpanda": "11.4.0", "clion": "13.1.0", "codeblocks": "14.2.0" };
+      if (gccVariants[ide.type]) {
+        var compiler = fso.GetParentFolderName(ide.libPath || "");
+        if (!compiler || fso.GetParentFolderName(ide.includePath || "").toLowerCase() !== compiler.toLowerCase()) {
+          return "编译器 include/lib 路径不匹配";
+        }
+        var gccRoot = compiler + "\\lib\\gcc\\x86_64-w64-mingw32";
+        var gccVersions = getSubFolders(gccRoot);
+        if (gccVersions.length !== 1 || fso.GetFileName(gccVersions[0]) !== gccVariants[ide.type]) {
+          return "此安装包仅验证 " + ide.type + " 的 64 位 GCC " + gccVariants[ide.type] +
+            "；请使用匹配工具链，或按源码/SDK 说明自行构建";
+        }
       }
 
       var mapping = libDirMapping[ide.type];
@@ -1037,8 +1067,8 @@ var Installer = (function () {
     var templateSrc = getTemplatePath("codeblocks");
 
     if (!fso.FolderExists(templateSrc)) {
-      log("  模板目录不存在: " + templateSrc, "warning");
-      return true; // 不影响主安装流程
+      log("  模板目录不存在: " + templateSrc, "error");
+      return false;
     }
 
     // Code::Blocks 模板目录在不同版本/安装方式下可能不同：
@@ -1351,7 +1381,7 @@ var Installer = (function () {
     if (skipLibInstall && ide.type === "codeblocks") {
       overallSuccess = templateSuccess;
     } else {
-      overallSuccess = headersSuccess && libsSuccess;
+      overallSuccess = headersSuccess && libsSuccess && templateSuccess;
     }
 
     if (overallSuccess) {
@@ -1478,6 +1508,7 @@ var Installer = (function () {
   function getUninstallIssue(ide, egeLibsPath) {
     if (!ide || !ide.found) return "未检测到开发环境";
     if (ide.supported === false || ide.type === "vs-legacy" ||
+        (ide.type === "vs" && !isMsvcVersionSupported(ide.msvcVersion)) ||
         ide.type === "devcpp" || (ide.type === "mingw" && (ide.name || "").indexOf("64") < 0)) {
       return "旧工具链请使用与已安装版本对应的旧版安装器（如 25.11）";
     }

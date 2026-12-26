@@ -961,7 +961,7 @@
 
     <div class="footer">
       <div class="footer-left">
-        <span id="statusText">就绪</span>
+        <span id="statusText">就绪</span> · <a href="javascript:void(0)" onclick="saveLicenseBundle(); return false;">许可证与源码</a>
       </div>
       <div class="footer-right">
         <button class="btn-scan" onclick="scanForMinGW()">扫描更多</button>
@@ -1171,10 +1171,10 @@
         <div class="warning-box">
           <h3>当前版本说明</h3>
           <p>
-            您检测到的 <strong>Visual Studio 2010 / 2012 / 2013 / 2015</strong> 目前不被本安装程序直接支持。
+            当前统一静态库需要 <strong>MSVC 14.29.30133（v142）或更新的最终链接器</strong>。独立 v141（VS2017）、更早的 v142 和旧 Visual Studio 不会被覆盖或卸载。
           </p>
           <p>
-            这些版本已经非常老旧，且微软已停止对其的官方支持。本安装程序不包含针对这些版本的库文件。
+            请使用与旧安装版本对应的安装器（例如 25.11），或使用匹配工具链从源码构建。
           </p>
         </div>
 
@@ -1193,7 +1193,7 @@
         <div class="info-box">
           <h3>💡 建议</h3>
           <p>
-            如果可能，我们建议升级到 <strong>Visual Studio 2017</strong> 或更新版本（如 VS 2022），这些版本获得更好的支持和更新。
+            如果可能，我们建议升级到 <strong>Visual Studio 2019（最新 v142）</strong> 或更新工具集（如 VS 2022），这些版本获得更好的支持和更新。
           </p>
         </div>
       </div>
@@ -1381,6 +1381,45 @@
       alert('初始化错误: ' + e.message + '\n\n详细日志已保存到:\n' + logFilePath);
     }
 
+    // Explicit save of the redistribution notices and corresponding source.
+    // The package is otherwise temporary; this lets the user retain all files.
+    function saveLicenseBundle() {
+      try {
+        var names = ["LICENSE", "THIRD_PARTY_NOTICES.md", "source-commit.txt", "source-submodules.txt"];
+        var dirs = ["licenses", "source"];
+        var i;
+        for (i = 0; i < names.length; i++) {
+          if (!libsPath || !fso.FileExists(libsPath + "\\" + names[i])) {
+            alert("此历史安装包未包含完整源码和许可文件，请参阅官方发布页。");
+            return;
+          }
+        }
+        for (i = 0; i < dirs.length; i++) {
+          if (!fso.FolderExists(libsPath + "\\" + dirs[i])) {
+            alert("许可或源码目录不存在。");
+            return;
+          }
+        }
+        var selected = new ActiveXObject("Shell.Application").BrowseForFolder(0, "选择保存许可证与源码的目录", 0, 0);
+        if (!selected) return;
+        var base = selected.Self.Path;
+        if (!fso.FolderExists(base)) { alert("请选择文件系统目录。"); return; }
+        var dest = fso.BuildPath(base, "XEGE-" + egeVersion + "-notices");
+        if (fso.FolderExists(dest) || fso.FileExists(dest)) {
+          alert("目标目录已存在；请选择其他位置，避免覆盖文件。");
+          return;
+        }
+        fso.CreateFolder(dest);
+        for (i = 0; i < names.length; i++)
+          fso.CopyFile(libsPath + "\\" + names[i], dest + "\\" + names[i], false);
+        for (i = 0; i < dirs.length; i++)
+          fso.CopyFolder(libsPath + "\\" + dirs[i], dest + "\\" + dirs[i], false);
+        alert("许可证与源码已保存到：" + dest);
+      } catch (e) {
+        alert("保存失败，请检查所选目录的权限及空间：" + e.message);
+      }
+    }
+
     // 用默认浏览器打开 URL
     function openUrl(url) {
       try {
@@ -1503,7 +1542,7 @@
           </p>
           <p style="font-size: 0.929rem; color: #6b7280; margin-bottom: 1.143rem;">
             💡 <strong>提示：</strong>如果您还未安装 EGE，请先使用安装程序将 EGE 安装到 Visual Studio。<br>
-            ✨ <strong>优势：</strong>Visual Studio 使用 EGE 无需手动配置链接器选项，自动链接所需库文件！
+            统一静态库需 MSVC 14.29.30133 或更新的最终链接器。
           </p>
         </div>
 
@@ -1516,7 +1555,7 @@
             创建新项目 → 搜索并选择 <strong>空项目</strong> 或 <strong>控制台应用</strong>
           </p>
 
-          <p style="font-size: 0.929rem; color: #6b7280; margin: 0.857rem 0 0.571rem 0;"><strong>Visual Studio 2017 及更早版本：</strong>
+          <p style="font-size: 0.929rem; color: #6b7280; margin: 0.857rem 0 0.571rem 0;"><strong>旧版（请使用匹配的历史 SDK）：</strong>
           </p>
           <p style="font-size: 0.929rem; margin-left: 1.429rem; color: #374151;">
             文件 → 新建 → 项目... → Visual C++ → <strong>Win32 控制台应用程序</strong>

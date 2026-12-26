@@ -33,10 +33,12 @@
 - **操作系统**：Windows 10/11
 - **权限**：管理员权限（用于复制文件到系统目录）
 - **支持的 IDE**：
-  - Visual Studio 2017-2026
+  - Visual Studio 2019-2026（MSVC 14.29.30133 或更新工具集）
   - MinGW-w64 / MSYS2
-  - Red Panda C++、CLion
-  - Code::Blocks 20.03+（自带编译器时须为 64 位）
+  - Red Panda C++（GCC 11.4.0 x64）、CLion（GCC 13.1.0 x64）
+  - Code::Blocks（GCC 14.2.0 x64；未捆绑编译器时仅安装模板）
+
+预编译 MSVC SDK 的最终链接器需至少为 14.29.30133（v142），旧版 v141 以及较早的 v142 不会被安装器覆盖或卸载；请使用对应版本旧安装器，或从源代码构建。对于不匹配的其他 GCC 工具链，应使用对应 SDK/源码编译，不应强制覆盖。
 
 ---
 
@@ -79,7 +81,7 @@
 
 #### 📌 支持版本
 
-- ✅ Visual Studio 2017, 2019, 2022, 2026
+- ✅ Visual Studio 2019（14.29.30133+）, 2022, 2026
 - ✅ 支持 Community、Professional、Enterprise 版本
 - ✅ 支持 x86 和 x64 平台
 - ❌ 不支持 VS 2015 及更早版本
@@ -268,7 +270,7 @@ Red Panda C++ 已经内置了 EGE 图形库，开箱即用。本安装器将 EGE
 
 **Q: 想使用手动配置而非模板？**
 
-- A: 创建控制台项目后，在项目属性的链接器参数中添加：`-lgraphics -lgdiplus -lgdi32 -limm32 -lmsimg32 -lole32 -loleaut32 -lwinmm -luuid -mwindows -static`
+- A: 创建控制台项目后，在项目属性的链接器参数中添加：`-lgraphics -lgdiplus -lgdi32 -limm32 -lmsimg32 -lole32 -loleaut32 -lwinmm -luuid -lmf -lmfplat -lmfreadwrite -lmfuuid -lshlwapi -lpropsys -mwindows -static`
 
 ---
 
@@ -323,6 +325,12 @@ Red Panda C++ 已经内置了 EGE 图形库，开箱即用。本安装器将 EGE
    oleaut32
    winmm
    uuid
+   mf
+   mfplat
+   mfreadwrite
+   mfuuid
+   shlwapi
+   propsys
    ```
 
 5. 在 **Other linker options** 添加：
@@ -400,7 +408,7 @@ Red Panda C++ 已经内置了 EGE 图形库，开箱即用。本安装器将 EGE
    - 在 **链接器** 输入框添加：
 
      ```text
-     -lgraphics -lgdiplus -lgdi32 -limm32 -lmsimg32 -lole32 -loleaut32 -lwinmm -luuid -mwindows -static
+     -lgraphics -lgdiplus -lgdi32 -limm32 -lmsimg32 -lole32 -loleaut32 -lwinmm -luuid -lmf -lmfplat -lmfreadwrite -lmfuuid -lshlwapi -lpropsys -mwindows -static
      ```
 
 #### ⚙️ 编译器架构设置
@@ -456,7 +464,7 @@ Red Panda C++ 已经内置了 EGE 图形库，开箱即用。本安装器将 EGE
    **手动编译（推荐用于学习）：**
 
    ```bash
-   g++ main.cpp -o main.exe -lgraphics -lgdiplus -lgdi32 -limm32 -lmsimg32 -lole32 -loleaut32 -lwinmm -luuid -mwindows -static
+   g++ main.cpp -o main.exe -lgraphics -lgdiplus -lgdi32 -limm32 -lmsimg32 -lole32 -loleaut32 -lwinmm -luuid -lmf -lmfplat -lmfreadwrite -lmfuuid -lshlwapi -lpropsys -mwindows -static
    ```
 
    **使用 Makefile（推荐用于项目）：**
@@ -466,7 +474,7 @@ Red Panda C++ 已经内置了 EGE 图形库，开箱即用。本安装器将 EGE
    ```makefile
    CXX = g++
    CXXFLAGS = -std=c++11
-   LDFLAGS = -lgraphics -lgdiplus -lgdi32 -limm32 -lmsimg32 -lole32 -loleaut32 -lwinmm -luuid -mwindows -static
+   LDFLAGS = -lgraphics -lgdiplus -lgdi32 -limm32 -lmsimg32 -lole32 -loleaut32 -lwinmm -luuid -lmf -lmfplat -lmfreadwrite -lmfuuid -lshlwapi -lpropsys -mwindows -static
    TARGET = main.exe
    SRCS = main.cpp
    

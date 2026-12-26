@@ -168,6 +168,12 @@ ole32
 oleaut32
 winmm
 uuid
+mf
+mfplat
+mfreadwrite
+mfuuid
+shlwapi
+propsys
 ```
 
 **Other linker options 区域添加：**
