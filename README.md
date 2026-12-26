@@ -11,7 +11,7 @@ Modern installer for [EGE (Easy Graphics Engine)](https://github.com/x-ege/xege)
 
 - 🔍 **Smart Detection** - Automatically detects installed IDEs using registry, vswhere, and filesystem scanning
 - 🎯 **Wide Compatibility** - Supports Visual Studio, 64-bit MinGW, Red Panda, Code::Blocks, CLion
-- 🔄 **Install & Uninstall** - One-click installation and removal with complete cleanup support
+- 🔄 **Install & Uninstall** - One-click installation; safe MSVC/MinGW64 removal only for byte-identical current-version files. Legacy/builtin/template IDEs require their original installer or manual review.
 - 📦 **Project Templates** - Pre-configured CodeBlocks project templates with automatic linker setup
 - 📚 **Usage Guide** - Interactive usage instructions displayed after installation
 - 🔎 **Manual Scan** - Recursively scan directories to find MinGW installations (depth: 7 layers)

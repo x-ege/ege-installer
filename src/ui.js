@@ -498,6 +498,7 @@ function escapeInstallIssue(value) {
 function renderIDEItem(ide, index, isFound) {
   var statusClass, statusText;
   var installIssue = ide.found ? installIssueForIDE(ide) : '';
+  var uninstallIssue = ide.egeInstalled && ide.found ? Installer.getUninstallIssue(ide, (typeof libsPath !== 'undefined' && libsPath) || Installer.getEgeLibsPath()) : '';
   var prefix = isFound ? 'found' : 'notfound';
 
   if (!ide.found) {
@@ -562,7 +563,9 @@ function renderIDEItem(ide, index, isFound) {
 
     // 卸载按钮：只在已安装时显示
     if (ide.egeInstalled && ide.found) {
-      html += '<button class="btn btn-uninstall" onclick="doUninstall(' + index + ', ' + isFound + ')">卸载</button>';
+      html += '<button class="btn btn-uninstall" onclick="doUninstall(' + index + ', ' + isFound + ')" ' +
+        (uninstallIssue ? 'disabled title="' + escapeInstallIssue(uninstallIssue) + '"' : '') + '>卸载</button>';
+      if (uninstallIssue) html += '<div class="ide-path">' + escapeInstallIssue(uninstallIssue) + '</div>';
     }
   }
 
@@ -824,6 +827,8 @@ function openClionPluginPage() {
 function doUninstall(index, isFound) {
   var ide = isFound ? detectedIDEs[index] : notFoundIDEs[index];
   if (!ide || !ide.found || !ide.egeInstalled) return;
+  var issue = Installer.getUninstallIssue(ide, (typeof libsPath !== 'undefined' && libsPath) || Installer.getEgeLibsPath());
+  if (issue) { alert(issue); return; }
 
   // 对于内置EGE的IDE，显示特殊提示
   if (isBuiltinEgeIDE(ide)) {
@@ -875,7 +880,8 @@ function uninstallFromIDE(ide, callback) {
         } else {
           callback(false, message);
         }
-      }
+      },
+      (typeof libsPath !== 'undefined' && libsPath) || Installer.getEgeLibsPath()
     );
   } catch (e) {
     modalLog('卸载出错: ' + e.message, 'error');

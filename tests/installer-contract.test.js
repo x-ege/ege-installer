@@ -11,7 +11,7 @@ const source = fs.readFileSync(require('node:path').join(__dirname, '../src/inst
 const uiSource = fs.readFileSync(require('node:path').join(__dirname, '../src/ui.js'), 'utf8');
 
 function fixture() {
-  const files = new Map(), folders = new Set(), writes = [], alerts = [];
+  const files = new Map(), folders = new Set(), writes = [], alerts = [], failingDeletes = new Set();
   const norm = p => path.normalize(p).toLowerCase();
   function folder(p) {
     const n = norm(p);
@@ -35,14 +35,14 @@ function fixture() {
     FolderExists: p => folders.has(norm(p)),
     FileExists: p => files.has(norm(p)),
     GetFile: p => ({ Size: files.get(norm(p)) }),
-    GetFolder: p => ({ Files: [...files.keys()].filter(f => path.dirname(f) === norm(p)).map(Path => ({ Path })), SubFolders: [] }),
+    GetFolder: p => ({ Files: [...files.keys()].filter(f => path.dirname(f) === norm(p)).map(Path => ({ Path })), SubFolders: [...folders].filter(f => path.dirname(f) === norm(p) && f !== norm(p)).map(Path => ({ Path })) }),
     GetFileName: p => path.basename(p),
     GetParentFolderName: p => path.dirname(p),
     CreateFolder: p => { writes.push(['mkdir', norm(p)]); folder(p); },
     CopyFile: (src, dest) => { writes.push(['file', norm(src), norm(dest)]); file(dest, files.get(norm(src))); },
     CopyFolder: (src, dest) => { writes.push(['folder', norm(src), norm(dest)]); folder(dest); },
     DeleteFolder: p => writes.push(['deleteFolder', norm(p)]),
-    DeleteFile: p => writes.push(['deleteFile', norm(p)])
+    DeleteFile: p => { if (failingDeletes.has(norm(p))) throw Error('simulated locked file'); writes.push(['deleteFile', norm(p)]); files.delete(norm(p)); }
   };
   function Enumerator(items) {
     let i = 0;
@@ -51,7 +51,14 @@ function fixture() {
     this.item = () => items[i];
   }
   const context = vm.createContext({
-    ActiveXObject: function(name) { return name === 'Scripting.FileSystemObject' ? fso : {}; },
+    ActiveXObject: function(name) {
+      if (name === 'Scripting.FileSystemObject') return fso;
+      if (name !== 'ADODB.Stream') return {};
+      let bytes = [], index = 0;
+      return { Open() {}, Close() {}, LoadFromFile(p) { bytes = Array(files.get(norm(p))).fill(42); index = 0; },
+        get EOS() { return index === bytes.length; }, Read(n) { const value = bytes.slice(index, index+n); index += value.length; return value; } };
+    },
+    VBArray: function(bytes) { this.toArray = () => bytes; },
     Enumerator,
     window: { log() {} },
     document: { getElementById: () => ({}) },
@@ -69,7 +76,12 @@ function fixture() {
     context.Installer.install([ide], () => {}, (success, message) => { result = { success, message }; }, sdk);
     return result;
   }
-  return { context, files, folders, writes, alerts, norm, folder, file, env, install, remove: p => files.delete(norm(p)) };
+  function uninstall(ide) {
+    let result;
+    context.Installer.uninstall([ide], () => {}, (success, message) => { result = { success, message }; }, sdk);
+    return result;
+  }
+  return { context, files, folders, writes, alerts, norm, folder, file, env, install, uninstall, failingDeletes, remove: p => files.delete(norm(p)) };
 }
 
 test('flat MinGW-w64 payload installs library and headers to the right directory', () => {
@@ -166,4 +178,54 @@ test('UI disables unavailable install and rechecks on programmatic activation', 
   assert.deepEqual(f.writes, []);
   const supported = f.env('mingw', 'MinGW-w64');
   assert.doesNotMatch(f.context.renderIDEItem(supported, 0, true), /btn-install[^>]*disabled/);
+});
+
+test('unsupported legacy and builtin/template IDE uninstall refuses both UI and direct calls', () => {
+  const f = fixture();
+  vm.runInContext(uiSource, f.context);
+  for (const [type,name] of [['devcpp','Dev-C++'],['mingw','MinGW32'],['vs-legacy','VS 2015'],['redpanda','Red Panda'],['clion','CLion'],['codeblocks','Code::Blocks']]) {
+    const ide = {...f.env(type,name), egeInstalled:true};
+    f.file(ide.includePath + '\\ege.h');
+    assert.notEqual(f.context.Installer.getUninstallIssue(ide,sdk),'');
+    const html = f.context.renderIDEItem(ide,0,true);
+    assert.match(html,/btn-uninstall[^>]*disabled/);
+    f.context.detectedIDEs = [ide];
+    f.context.doUninstall(0,true);
+    assert.equal(f.uninstall(ide).success,false);
+    assert.ok(f.files.has(f.norm(ide.includePath + '\\ege.h')));
+  }
+  assert.deepEqual(f.writes,[]);
+});
+
+test('current-version uninstall removes only matching files, including both MSVC architectures', () => {
+  const f = fixture();
+  const ide = {...f.env('vs','Visual Studio 2026'), msvcPath:'C:\\compiler'};
+  for (const h of ['ege.h','graphics.h','ege\\types.h']) f.file(ide.includePath+'\\'+h);
+  f.file(ide.includePath+'\\ege\\custom-user.h',3);
+  f.file(ide.libPath+'\\graphics.lib',5); // unrelated root library
+  for (const dir of ['x86','amd64']) for (const name of ['graphics.lib','graphicsd.lib']) f.file(ide.libPath+'\\'+dir+'\\'+name);
+  assert.equal(f.uninstall(ide).success,true);
+  for (const dir of ['x86','amd64']) for (const name of ['graphics.lib','graphicsd.lib']) assert.ok(!f.files.has(f.norm(ide.libPath+'\\'+dir+'\\'+name)));
+  assert.ok(f.files.has(f.norm(ide.includePath+'\\ege\\custom-user.h')));
+  assert.ok(f.files.has(f.norm(ide.libPath+'\\graphics.lib')));
+  assert.ok(!f.writes.some(w=>w[0]==='deleteFolder'));
+});
+
+test('mismatched version refuses entire uninstall before deleting anything', () => {
+  const f=fixture(), ide=f.env('mingw','MinGW-w64');
+  f.file(ide.includePath+'\\ege.h');
+  f.file(ide.libPath+'\\libgraphics.a',9);
+  assert.equal(f.uninstall(ide).success,false);
+  assert.deepEqual(f.writes,[]);
+});
+
+test('partial delete failure restores previously removed file', () => {
+  const f=fixture(), ide=f.env('mingw','MinGW-w64');
+  f.file(ide.includePath+'\\ege.h');
+  f.file(ide.libPath+'\\libgraphics.a');
+  f.failingDeletes.add(f.norm(ide.libPath+'\\libgraphics.a'));
+  assert.equal(f.uninstall(ide).success,false);
+  assert.ok(f.files.has(f.norm(ide.includePath+'\\ege.h')));
+  assert.ok(f.files.has(f.norm(ide.libPath+'\\libgraphics.a')));
+  assert.ok(f.writes.some(w=>w[0]==='file'&&w[2]===f.norm(ide.includePath+'\\ege.h')));
 });

@@ -1473,111 +1473,138 @@ var Installer = (function () {
     }
   }
 
-  /**
-   * 主卸载函数
-   */
-  function uninstall(selectedIDEs, progressCallback, completeCallback) {
-    logFunc = function (msg, type) {
-      if (typeof log !== "undefined" && window.log) {
-        window.log(msg, type);
+  // Older installers did not record ownership. Never remove a whole include
+  // directory or guess which version belongs to an installed compiler.
+  function getUninstallIssue(ide, egeLibsPath) {
+    if (!ide || !ide.found) return "未检测到开发环境";
+    if (ide.supported === false || ide.type === "vs-legacy" ||
+        ide.type === "devcpp" || (ide.type === "mingw" && (ide.name || "").indexOf("64") < 0)) {
+      return "旧工具链请使用与已安装版本对应的旧版安装器（如 25.11）";
+    }
+    if (ide.type !== "vs" && ide.type !== "mingw") {
+      return "此 IDE 的内置库或项目模板缺少独立归属记录，请使用对应版本安装器手动处理";
+    }
+    return getInstallIssue(ide, egeLibsPath);
+  }
+
+  // Compare the actual binary contents, not names, timestamps, or file sizes.
+  // ADODB.Stream is available to the Windows JScript host; errors fail closed.
+  function sameFileContents(src, dest) {
+    if (fso.GetFile(src).Size !== fso.GetFile(dest).Size) return false;
+    var a = null, b = null;
+    try {
+      a = new ActiveXObject("ADODB.Stream");
+      b = new ActiveXObject("ADODB.Stream");
+      a.Type = 1; b.Type = 1;
+      a.Open(); b.Open();
+      a.LoadFromFile(src); b.LoadFromFile(dest);
+      while (!a.EOS) {
+        var x = new VBArray(a.Read(65536)).toArray();
+        var y = new VBArray(b.Read(65536)).toArray();
+        if (x.length !== y.length) return false;
+        for (var i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
       }
+      return b.EOS;
+    } finally {
+      if (a) try { a.Close(); } catch (e1) {}
+      if (b) try { b.Close(); } catch (e2) {}
+    }
+  }
+
+  // Do not follow directory junctions or symlinks outside the intended IDE.
+  function validateUninstallPath(path) {
+    var parent = path;
+    while (parent && fso.FolderExists(parent)) {
+      if ((fso.GetFolder(parent).Attributes & 1024) !== 0) {
+        throw new Error("拒绝通过重解析点卸载: " + parent);
+      }
+      var next = fso.GetParentFolderName(parent);
+      if (!next || next === parent) break;
+      parent = next;
+    }
+  }
+
+  function buildUninstallPlan(ide, sdk) {
+    var issue = getUninstallIssue(ide, sdk);
+    if (issue) throw new Error(issue);
+    var plan = [];
+    function add(src, dest) {
+      if (!fso.FileExists(dest)) return;
+      validateUninstallPath(fso.GetParentFolderName(dest));
+      if ((fso.GetFile(dest).Attributes & 1024) !== 0 || !sameFileContents(src, dest)) {
+        throw new Error("文件与本安装器版本不一致，未删除任何文件；请使用对应版本安装器: " + dest);
+      }
+      plan.push({ src: src, dest: dest });
+    }
+    function addHeaders(src, dest) {
+      var entries = fso.GetFolder(src);
+      var files = new Enumerator(entries.Files);
+      for (; !files.atEnd(); files.moveNext()) {
+        var path = files.item().Path;
+        add(path, dest + "\\" + fso.GetFileName(path));
+      }
+      var folders = new Enumerator(entries.SubFolders);
+      for (; !folders.atEnd(); folders.moveNext()) {
+        var path = folders.item().Path;
+        addHeaders(path, dest + "\\" + fso.GetFileName(path));
+      }
+    }
+    var headers = sdk + "\\include";
+    add(headers + "\\ege.h", ide.includePath + "\\ege.h");
+    add(headers + "\\graphics.h", ide.includePath + "\\graphics.h");
+    addHeaders(headers + "\\ege", ide.includePath + "\\ege");
+    var mapping = libDirMapping[ide.type](ide);
+    for (var arch in mapping) {
+      if (!mapping.hasOwnProperty(arch)) continue;
+      var paths = getLibraryDirectory(ide, arch, mapping[arch], sdk);
+      var files = new Enumerator(fso.GetFolder(paths.src).Files);
+      for (; !files.atEnd(); files.moveNext()) {
+        var path = files.item().Path;
+        var filename = fso.GetFileName(path);
+        if (isValidLibraryFile(filename)) add(path, paths.dest + "\\" + filename);
+      }
+    }
+    return plan;
+  }
+
+  /** Uninstall only files identical to this package; preserve all others. */
+  function uninstall(selectedIDEs, progressCallback, completeCallback, customLibsPath) {
+    logFunc = function (msg, type) {
+      if (typeof log !== "undefined" && window.log) window.log(msg, type);
     };
-
-    log("=== 开始卸载 EGE ===", "info");
-    log("", "");
-
-    var totalCount = selectedIDEs.length;
-    var successCount = 0;
-    var failCount = 0;
-
+    var sdk = customLibsPath || getEgeLibsPath();
+    var successCount = 0, failCount = 0;
     for (var i = 0; i < selectedIDEs.length; i++) {
-      var ide = selectedIDEs[i];
-
-      log("", "");
-      log("=== 从 " + ide.name + " 卸载 ===", "info");
-
-      var ideSuccess = true;
-
-      // 卸载头文件
-      progressCallback((i / totalCount) * 100, "正在卸载 " + ide.name + "...");
-
+      var ide = selectedIDEs[i], removed = [];
       try {
-        var headerFiles = ["ege.h", "graphics.h"];
-        for (var j = 0; j < headerFiles.length; j++) {
-          var headerPath = ide.includePath + "\\" + headerFiles[j];
-          if (fso.FileExists(headerPath)) {
-            fso.DeleteFile(headerPath, true);
-            log("  删除头文件: " + headerPath, "success");
-          }
+        var plan = buildUninstallPlan(ide, sdk);
+        for (var j = 0; j < plan.length; j++) {
+          var entry = plan[j];
+          if (dryRunMode) continue;
+          // Recheck immediately before each deletion. Restore earlier entries
+          // from the known identical package if deletion fails partway through.
+          if (!sameFileContents(entry.src, entry.dest)) throw new Error("文件在卸载期间发生变化: " + entry.dest);
+          fso.DeleteFile(entry.dest, true);
+          removed.push(entry);
+          log("  删除: " + entry.dest, "success");
         }
-
-        // 删除 ege 子目录
-        var egeSubDir = ide.includePath + "\\ege";
-        if (fso.FolderExists(egeSubDir)) {
-          fso.DeleteFolder(egeSubDir, true);
-          log("  删除目录: " + egeSubDir, "success");
-        }
-
-        // 卸载库文件（根据 IDE 类型）
-        var mapping = libDirMapping[ide.type];
-        if (mapping) {
-          var libDirs = mapping(ide);
-          for (var arch in libDirs) {
-            var destLibDir = ide.libPath;
-
-            if (ide.type.indexOf("vs") >= 0) {
-              // Visual Studio 架构处理
-              if (arch === "x64") {
-                if (fso.FolderExists(ide.libPath + "\\x64")) {
-                  destLibDir = ide.libPath + "\\x64";
-                } else if (fso.FolderExists(ide.libPath + "\\amd64")) {
-                  destLibDir = ide.libPath + "\\amd64";
-                }
-              }
-            }
-            // Dev-C++ 仅支持 64-bit，使用默认 libPath
-
-            // 删除 graphics.lib/libgraphics.a
-            var libPatterns = ["graphics.lib", "graphicsd.lib", "libgraphics.a"];
-            for (var k = 0; k < libPatterns.length; k++) {
-              var libPath = destLibDir + "\\" + libPatterns[k];
-              if (fso.FileExists(libPath)) {
-                fso.DeleteFile(libPath, true);
-                log("  删除库文件: " + libPath, "success");
-              }
-            }
-          }
-        }
-
-        // 为 CodeBlocks 卸载项目模板
-        if (ide.type === "codeblocks") {
-          uninstallCodeBlocksTemplate(ide);
-        }
-
-        // 为 Dev-C++ 卸载项目模板
-        if (ide.type === "devcpp") {
-          uninstallDevCppTemplate(ide);
-        }
-
-        log(ide.name + " 卸载完成", "success");
         successCount++;
       } catch (e) {
-        log("从 " + ide.name + " 卸载时出错: " + e.message, "error");
         failCount++;
+        log("卸载失败: " + e.message, "error");
+        for (var k = removed.length - 1; k >= 0; k--) {
+          var old = removed[k];
+          if (fso.FileExists(old.dest) || !copyFile(old.src, old.dest, false)) {
+            log("恢复失败，请重新安装当前版本: " + old.dest, "error");
+          } else {
+            log("已恢复: " + old.dest, "info");
+          }
+        }
       }
-
-      progressCallback(((i + 1) / totalCount) * 100, "已完成 " + (i + 1) + "/" + totalCount);
+      progressCallback(((i + 1) / selectedIDEs.length) * 100, "已完成 " + (i + 1) + "/" + selectedIDEs.length);
     }
-
-    log("", "");
-    log("=== 卸载结束 ===", "info");
-    log("成功: " + successCount + ", 失败: " + failCount, successCount > 0 ? "success" : "error");
-
-    if (successCount > 0) {
-      completeCallback(true, "成功从 " + successCount + " 个 IDE 卸载");
-    } else {
-      completeCallback(false, "所有卸载均失败，请检查日志");
-    }
+    completeCallback(successCount > 0 && failCount === 0,
+      "成功: " + successCount + ", 失败: " + failCount + "；请查看日志");
   }
 
   // 公开 API
@@ -1586,6 +1613,7 @@ var Installer = (function () {
     uninstall: uninstall,
     getEgeLibsPath: getEgeLibsPath,
     getInstallIssue: getInstallIssue,
+    getUninstallIssue: getUninstallIssue,
     getCodeBlocksUserTemplateDir: getCodeBlocksUserTemplateDir,
     copyFile: copyFile,
     copyFolder: copyFolder,
