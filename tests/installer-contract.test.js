@@ -12,7 +12,7 @@ const detectorSource = fs.readFileSync(require('node:path').join(__dirname, '../
 const uiSource = fs.readFileSync(require('node:path').join(__dirname, '../src/ui.js'), 'utf8');
 
 function fixture() {
-  const files = new Map(), folders = new Set(), writes = [], alerts = [], failingDeletes = new Set();
+  const files = new Map(), folders = new Set(), writes = [], alerts = [], failingDeletes = new Set(), texts = new Map();
   const norm = p => path.normalize(p).toLowerCase();
   function folder(p) {
     const n = norm(p);
@@ -32,10 +32,21 @@ function fixture() {
     lib + '\\msvc\\x64\\graphics.lib', lib + '\\msvc\\x64\\graphicsd.lib'
   ].forEach(p => file(p));
 
+  function textFile(p, contents) { file(p, contents.length); texts.set(norm(p), contents); }
+  textFile(sdk + '\\version.txt', '26.12.0');
+  textFile(lib + '\\mingw64\\compiler-version.txt', '16.2.0\r\n');
+  textFile(lib + '\\mingw64\\compiler-target.txt', 'x86_64-w64-mingw32\r\n');
+  const templates = 'C:\\app\\assets\\templates\\codeblocks';
+  for (const name of ['EGE_Project.template', 'EGE_Project.cbp', 'main.cpp']) file(templates + '\\' + name);
+
   const fso = {
     FolderExists: p => folders.has(norm(p)),
     FileExists: p => files.has(norm(p)),
     GetFile: p => ({ Size: files.get(norm(p)) }),
+    OpenTextFile: p => {
+      if (!texts.has(norm(p)) || !files.has(norm(p))) throw Error('missing text');
+      return { ReadAll: () => texts.get(norm(p)), Close() {} };
+    },
     GetFolder: p => ({ Files: [...files.keys()].filter(f => path.dirname(f) === norm(p)).map(Path => ({ Path })), SubFolders: [...folders].filter(f => path.dirname(f) === norm(p) && f !== norm(p)).map(Path => ({ Path })) }),
     GetFileName: p => path.basename(p),
     GetParentFolderName: p => path.dirname(p),
@@ -61,6 +72,7 @@ function fixture() {
     },
     VBArray: function(bytes) { this.toArray = () => bytes; },
     Enumerator,
+    location: { pathname: '/C:/app/installer/setup.hta' },
     window: { log() {} },
     document: { getElementById: () => ({}) },
     alert: text => alerts.push(text),
@@ -70,6 +82,10 @@ function fixture() {
   function env(type, name, root = 'C:\\compiler') {
     folder(root + '\\include');
     folder(root + '\\lib');
+    if (type === 'mingw') {
+      const target = /mingw32/i.test(name) ? 'i686-w64-mingw32' : 'x86_64-w64-mingw32';
+      file(root + '\\lib\\gcc\\' + target + '\\16.2.0\\libgcc.a');
+    }
     return { type, name, path: root, found: true, msvcVersion: type === 'vs' ? '14.44.34920' : undefined, includePath: root + '\\include', libPath: root + '\\lib' };
   }
   function install(ide) {
@@ -82,7 +98,7 @@ function fixture() {
     context.Installer.uninstall([ide], () => {}, (success, message) => { result = { success, message }; }, sdk);
     return result;
   }
-  return { context, files, folders, writes, alerts, norm, folder, file, env, install, uninstall, failingDeletes, remove: p => files.delete(norm(p)) };
+  return { context, files, folders, writes, alerts, norm, folder, file, textFile, templates, env, install, uninstall, failingDeletes, remove: p => files.delete(norm(p)) };
 }
 
 test('flat MinGW-w64 payload installs library and headers to the right directory', () => {
@@ -281,4 +297,52 @@ test('CodeBlocks template and wizard declare complete Windows native libraries; 
   }
   assert.match(cbp,/option="-m64"/);
   assert.match(wizard,/AddCompilerPage\(_T\("gcc"\)/);
+});
+
+test('generic MinGW validates actual GCC target and matching SDK version instead of a label', () => {
+  const valid = fixture();
+  const ide = valid.env('mingw', 'Custom GCC with no bitness in label');
+  assert.equal(valid.context.Installer.getInstallIssue(ide,sdk), '');
+  assert.equal(valid.install(ide).success,true);
+  for (const reason of ['i686-only','mixed-target','wrong-version','missing-runtime','missing-profile']) {
+    const f = fixture(), target = f.env('mingw','MinGW-w64');
+    const base = target.libPath + '\\gcc';
+    const x64 = base + '\\x86_64-w64-mingw32';
+    const v = x64 + '\\16.2.0';
+    if(reason === 'i686-only') {
+      f.folders.delete(f.norm(x64));
+      f.file(base+'\\i686-w64-mingw32\\16.2.0\\libgcc.a');
+    }
+    if(reason === 'mixed-target') f.file(base+'\\i686-w64-mingw32\\16.2.0\\libgcc.a');
+    if(reason === 'wrong-version') {
+      f.folders.delete(f.norm(v));
+      f.file(x64+'\\17.0.0\\libgcc.a');
+    }
+    if(reason === 'missing-runtime') f.remove(v+'\\libgcc.a');
+    if(reason === 'missing-profile') {
+      f.remove(lib+'\\mingw64\\compiler-version.txt');
+      f.remove(lib+'\\mingw64\\compiler-target.txt');
+    }
+    assert.notEqual(f.context.Installer.getInstallIssue(target,sdk),'', reason);
+    assert.equal(f.install(target).success,false,reason);
+    assert.equal(f.uninstall(target).success,false,reason);
+    assert.deepEqual(f.writes,[],reason);
+  }
+});
+
+test('missing/empty CodeBlocks template assets block writes for template-only and compiler installs', () => {
+  for (const missing of ['EGE_Project.template','EGE_Project.cbp','main.cpp']) {
+    for (const empty of [false,true]) {
+      const f=fixture(), ide=f.env('codeblocks','CodeBlocks');
+      f.folder(ide.libPath+'\\gcc\\x86_64-w64-mingw32\\14.2.0');
+      if(empty) f.file(f.templates+'\\'+missing,0);
+      else f.remove(f.templates+'\\'+missing);
+      const templateOnly={type:'codeblocks',name:'CodeBlocks',path:'C:\\cb',found:true,includePath:'',libPath:''};
+      for(const target of [ide,templateOnly]) {
+        assert.match(f.context.Installer.getInstallIssue(target,sdk),/模板/);
+        assert.equal(f.install(target).success,false);
+      }
+      assert.deepEqual(f.writes,[]);
+    }
+  }
 });

@@ -31,7 +31,7 @@ Modern installer for [EGE (Easy Graphics Engine)](https://github.com/x-ege/xege)
 | **Dev-C++** | Predefined Paths | Historical SDK only | Detected, but current installer will not overwrite this environment |
 | **[Code::Blocks](https://www.codeblocks.org/downloads/binaries/)** | Predefined Paths | Dedicated GCC14.2 library | Matching 64-bit bundled compiler |
 
-Dedicated bundled-IDE libraries are built for Red Panda GCC 11.4.0, CLion GCC 13.1.0, and Code::Blocks GCC 14.2.0 (64-bit). The installer verifies the matching GCC directory; other toolsets must use a compatible standalone toolchain or build from source. IDE-native project templates/plugins are not installed by this installer except for the Code::Blocks templates.
+Dedicated bundled-IDE libraries are built for Red Panda GCC 11.4.0, CLion GCC 13.1.0, and Code::Blocks GCC 14.2.0 (64-bit). The installer verifies the matching GCC directory; standalone MinGW must have a single x86_64-w64-mingw32 GCC target and match packaged GCC version metadata when present. It does not execute compilers in the elevated HTA; use the SDK CMake selector for full ABI checks. Other toolsets must use a compatible standalone toolchain or build from source. IDE-native project templates/plugins are not installed by this installer except for the Code::Blocks templates.
 
 The current unified MSVC archive was built with v142 (14.29.30133); the actual final linker must be at least that recent. Standalone VS2017/v141 and older v142 servicing versions are blocked. See [Microsoft binary compatibility](https://learn.microsoft.com/en-us/cpp/porting/binary-compat-2015-2017).
 
@@ -106,7 +106,7 @@ mshta.exe .\src\setup.hta
 # Build with EGE library version (from xege_libs/version.txt)
 .\scripts\build.ps1
 
-# Build with custom version (override version.txt)
+# Build with a custom installer display version (does not alter actual SDK payload)
 .\scripts\build.ps1 -Version "1.2.3"
 
 # Build with custom library path (CI)
@@ -122,7 +122,8 @@ mshta.exe .\src\setup.hta
 
 1. `-Version` parameter (manual override)
 2. `xege_libs/version.txt` (EGE library version)
-3. Fallback to `1.0.0` if version.txt not found
+
+The actual SDK version always comes from a readable, valid SDK `version.txt`; an invalid or missing file fails packaging. A display override changes the installer label/filename only, never the SDK library family or corresponding-source archive selected.
 
 **Output**: `dist/ege-installer-<version>.exe` (~20 MB)
 

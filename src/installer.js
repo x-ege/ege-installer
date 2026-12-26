@@ -629,12 +629,8 @@ var Installer = (function () {
       };
     },
     "mingw": function (ide) {
-      if (ide.name.indexOf("64") >= 0) {
-        // Current SDK packages MinGW-w64 libraries directly under lib/mingw64.
-        return { "default": "mingw64" };
-      } else {
-        return { "x86": "mingw32" };
-      }
+      // getInstallIssue requires the actual installed x64 GCC target layout.
+      return { "default": "mingw64" };
     },
     "redpanda": function (ide) {
       // Red Panda 使用专用的 redpanda 目录
@@ -901,11 +897,20 @@ var Installer = (function () {
       if (ide.type === "devcpp") {
         return "本版 SDK 不再提供 Dev-C++ 专用库，请使用旧版 SDK";
       }
-      if (ide.type === "mingw" && (ide.name || "").indexOf("64") < 0) {
+      if (ide.type !== "vs" && ide.type !== "mingw" && /(^|\\)(mingw32|i686[^\\]*)(\\|$)/i.test(ide.libPath || "")) {
         return "本版仅提供 64 位 MinGW 库";
       }
-      if (ide.type !== "vs" && /(^|\\)(mingw32|i686[^\\]*)(\\|$)/i.test(ide.libPath || "")) {
-        return "本版仅提供 64 位 MinGW 库";
+
+      // Required project template sources are checked before any library,
+      // header or template writes (including the template-only path).
+      if (ide.type === "codeblocks") {
+        var templateRoot = getTemplatePath("codeblocks");
+        var templateFiles = ["EGE_Project.template", "EGE_Project.cbp", "main.cpp"];
+        for (var tf = 0; tf < templateFiles.length; tf++) {
+          if (!hasLibraryFile(templateRoot + "\\" + templateFiles[tf])) {
+            return "Code::Blocks 项目模板缺失或为空: " + templateFiles[tf];
+          }
+        }
       }
 
       // Code::Blocks with no bundled compiler can install templates only.
@@ -919,6 +924,40 @@ var Installer = (function () {
       // Determine the actual compiler root without executing user-selected code
       // in the elevated installer. Unknown/multiple toolsets fail closed.
       var gccVariants = { "redpanda": "11.4.0", "clion": "13.1.0", "codeblocks": "14.2.0" };
+      if (ide.type === "mingw") {
+        var genericRoot = fso.GetParentFolderName(ide.libPath || "");
+        if (!genericRoot || fso.GetParentFolderName(ide.includePath || "").toLowerCase() !== genericRoot.toLowerCase()) {
+          return "编译器 include/lib 路径不匹配";
+        }
+        // Do not run user-selected gcc.exe in an elevated installer. Inspect
+        // the installed GCC target tree and its libgcc.a instead of the name
+        // or installation path. Mixed/unknown target layouts fail closed.
+        var genericTargets = getSubFolders(genericRoot + "\\lib\\gcc");
+        if (genericTargets.length !== 1 || fso.GetFileName(genericTargets[0]).toLowerCase() !== "x86_64-w64-mingw32") {
+          return "本版仅提供 64 位 MinGW 库；无法确认唯一 x86_64-w64-mingw32 GCC 目标";
+        }
+        var genericVersions = getSubFolders(genericTargets[0]);
+        if (genericVersions.length !== 1 || !hasLibraryFile(genericVersions[0] + "\\libgcc.a")) {
+          return "无法确认唯一完整的 MinGW GCC 版本";
+        }
+        var metadataRoot = egeLibsPath + "\\lib\\mingw64";
+        var targetFile = metadataRoot + "\\compiler-target.txt";
+        var versionFile = metadataRoot + "\\compiler-version.txt";
+        // Historic payloads need not have metadata. Current package builds
+        // require both. If supplied, both must match the installed target.
+        var actualSdkVersion = (readTextFile(egeLibsPath + "\\version.txt") || "").replace(/^\s+|\s+$/g, "");
+        var actualSdkParts = /^(\d+)\.(\d+)\./.exec(actualSdkVersion);
+        var currentSdk = actualSdkParts && (parseInt(actualSdkParts[1], 10) > 26 ||
+          (parseInt(actualSdkParts[1], 10) === 26 && parseInt(actualSdkParts[2], 10) >= 12));
+        if (currentSdk || fso.FileExists(targetFile) || fso.FileExists(versionFile)) {
+          var expectedTarget = (readTextFile(targetFile) || "").replace(/^\s+|\s+$/g, "");
+          var expectedVersion = (readTextFile(versionFile) || "").replace(/^\s+|\s+$/g, "");
+          if (expectedTarget !== "x86_64-w64-mingw32" || !expectedVersion ||
+              fso.GetFileName(genericVersions[0]) !== expectedVersion) {
+            return "当前 SDK 与 MinGW GCC 目标或版本不匹配；请按 SDK 说明使用匹配工具链";
+          }
+        }
+      }
       if (gccVariants[ide.type]) {
         var compiler = fso.GetParentFolderName(ide.libPath || "");
         if (!compiler || fso.GetParentFolderName(ide.includePath || "").toLowerCase() !== compiler.toLowerCase()) {
@@ -1509,7 +1548,7 @@ var Installer = (function () {
     if (!ide || !ide.found) return "未检测到开发环境";
     if (ide.supported === false || ide.type === "vs-legacy" ||
         (ide.type === "vs" && !isMsvcVersionSupported(ide.msvcVersion)) ||
-        ide.type === "devcpp" || (ide.type === "mingw" && (ide.name || "").indexOf("64") < 0)) {
+        ide.type === "devcpp") {
       return "旧工具链请使用与已安装版本对应的旧版安装器（如 25.11）";
     }
     if (ide.type !== "vs" && ide.type !== "mingw") {

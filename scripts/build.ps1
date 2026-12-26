@@ -125,39 +125,30 @@ foreach ($relativePath in $RequiredPayload) {
     }
 }
 
-# 从 xege_libs/version.txt 读取 EGE 库版本号
-$VersionSource = "default"
+# Payload version is independent of the optional installer display version.
+# Always read the actual SDK version, even when -Version overrides the label.
+$SdkVersion = (Get-Content -LiteralPath (Join-Path $EgeLibsDir "version.txt") -Raw).Trim()
+$sdkVersionMatch = [regex]::Match($SdkVersion, '^\d+\.\d+\.\d+(?=$|[-+])')
+if (-not $sdkVersionMatch.Success) {
+    throw "Invalid SDK version.txt: $SdkVersion"
+}
+$SourceVersion = $sdkVersionMatch.Value
+$RequiresCurrentPayload = [version]$SourceVersion -ge [version]'26.12.0'
+$VersionSource = "version.txt"
 if (-not $Version) {
-    $versionFilePath = Join-Path $EgeLibsDir "version.txt"
-    if (Test-Path $versionFilePath) {
-        try {
-            $Version = (Get-Content $versionFilePath -Raw).Trim()
-            $VersionSource = "version.txt"
-        } catch {
-            $Version = "1.0.0"
-            $VersionSource = "fallback (version.txt read error)"
-        }
-    } else {
-        $Version = "1.0.0"
-        $VersionSource = "fallback (version.txt not found)"
-    }
+    $Version = $SdkVersion
 } else {
-    $VersionSource = "parameter"
+    $VersionSource = "parameter (display only)"
 }
 
-# Current 26.12 distribution has independent CLion and Red Panda archives
-# and must carry the complete SDK redistribution/source notices. Preserve the
-# historical 25.11 PR baseline build without pretending it is 26.12.
-$versionPrefix = [regex]::Match($Version, '^\d+\.\d+')
-$RequiresCurrentPayload = $versionPrefix.Success -and ([version]$versionPrefix.Value -ge [version]'26.12')
+# Current 26.12 distribution carries its independent CLion archive and
+# exact redistribution/source notices regardless of the installer label.
 $LegalFiles = @("LICENSE", "THIRD_PARTY_NOTICES.md", "source-commit.txt", "source-submodules.txt")
 $LegalDirs = @("licenses", "source")
 if ($RequiresCurrentPayload) {
     $WindowsLibDirs += "clion"
-    $sourceVersion = [regex]::Match($Version, '^\d+\.\d+\.\d+').Value
-    if (!$sourceVersion) { throw "Current SDK source version invalid: $Version" }
-    $CurrentRequired = @("lib\clion\libgraphics.a") + $LegalFiles +
-        @("source\xege-$sourceVersion-source.tar.gz")
+    $CurrentRequired = @("lib\clion\libgraphics.a", "lib\mingw64\compiler-version.txt", "lib\mingw64\compiler-target.txt") + $LegalFiles +
+        @("source\xege-$SourceVersion-source.tar.gz")
     foreach ($relativePath in $CurrentRequired) {
         $file = Join-Path $EgeLibsDir $relativePath
         if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -le 0) {
@@ -207,6 +198,7 @@ Log "=== EGE Installer Build Script (NSIS) ==="
 Log "Project Root: $ProjectRoot"
 Log "Source Dir: $SrcDir"
 Log "EGE Libs Dir: $EgeLibsDir"
+Log "SDK Version: $SdkVersion"
 Log "Display Version: $Version (source: $VersionSource)"
 Log "Product Version: $ProductVersion"
 Log ""
@@ -312,6 +304,8 @@ try {
     foreach ($libDir in $WindowsLibDirs) {
         Copy-Item -LiteralPath (Join-Path (Join-Path $EgeLibsDir "lib") $libDir) -Destination $WindowsLibPath -Recurse
     }
+
+    Copy-Item -LiteralPath (Join-Path $EgeLibsDir "version.txt") -Destination $LibsDir
 
     # NSIS recursively extracts libs/, including exact license and source files.
     if ($RequiresCurrentPayload) {
