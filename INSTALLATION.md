@@ -23,7 +23,7 @@
 
 - 🔍 **智能检测** - 自动检测系统中已安装的 IDE 和编译器
 - 📦 **项目模板** - 为 Code::Blocks、Dev-C++ 提供预配置项目模板
-- 🔄 **完整卸载** - 一键清理所有安装的文件和模板
+- 🔄 **安全卸载** - 仅移除与当前版本安装包内容完全一致的 Windows MSVC/MinGW64 文件
 - 🎯 **手动扫描** - 深度搜索未检测到的 MinGW 安装
 
 ---
@@ -33,10 +33,12 @@
 - **操作系统**：Windows 10/11
 - **权限**：管理员权限（用于复制文件到系统目录）
 - **支持的 IDE**：
-  - Visual Studio 2017-2026
+  - Visual Studio 2019-2026（MSVC 14.29.30133 或更新工具集）
   - MinGW-w64 / MSYS2
-  - Red Panda C++、CLion
-  - Dev-C++ 5.11+、Code::Blocks 20.03+
+  - Red Panda C++（GCC 11.4.0 x64）、CLion（GCC 13.1.0 x64）
+  - Code::Blocks（GCC 14.2.0 x64；未捆绑编译器时仅安装模板）
+
+预编译 MSVC SDK 的最终链接器需至少为 14.29.30133（v142），旧版 v141 以及较早的 v142 不会被安装器覆盖或卸载；请使用对应版本旧安装器，或从源代码构建。对于不匹配的其他 GCC 工具链，应使用对应 SDK/源码编译，不应强制覆盖。
 
 ---
 
@@ -79,7 +81,7 @@
 
 #### 📌 支持版本
 
-- ✅ Visual Studio 2017, 2019, 2022, 2026
+- ✅ Visual Studio 2019（14.29.30133+）, 2022, 2026
 - ✅ 支持 Community、Professional、Enterprise 版本
 - ✅ 支持 x86 和 x64 平台
 - ❌ 不支持 VS 2015 及更早版本
@@ -268,7 +270,7 @@ Red Panda C++ 已经内置了 EGE 图形库，开箱即用。本安装器将 EGE
 
 **Q: 想使用手动配置而非模板？**
 
-- A: 创建控制台项目后，在项目属性的链接器参数中添加：`-lgraphics -lgdiplus -lgdi32 -limm32 -lmsimg32 -lole32 -loleaut32 -lwinmm -luuid -mwindows -static`
+- A: 创建控制台项目后，在项目属性的链接器参数中添加：`-lgraphics -lgdiplus -lgdi32 -limm32 -lmsimg32 -lole32 -loleaut32 -lwinmm -luuid -lmf -lmfplat -lmfreadwrite -lmfuuid -lshlwapi -lpropsys -mwindows -static`
 
 ---
 
@@ -323,6 +325,12 @@ Red Panda C++ 已经内置了 EGE 图形库，开箱即用。本安装器将 EGE
    oleaut32
    winmm
    uuid
+   mf
+   mfplat
+   mfreadwrite
+   mfuuid
+   shlwapi
+   propsys
    ```
 
 5. 在 **Other linker options** 添加：
@@ -363,7 +371,9 @@ Red Panda C++ 已经内置了 EGE 图形库，开箱即用。本安装器将 EGE
 
 ---
 
-### Dev-C++
+### Dev-C++（旧版 SDK）
+
+> 26.12 安装包不包含 Dev-C++ 专用库；检测到此环境时会禁用安装，以免覆盖原有头文件。以下仅适用于对应的旧版 SDK / 安装器。
 
 #### 📌 支持版本
 
@@ -398,7 +408,7 @@ Red Panda C++ 已经内置了 EGE 图形库，开箱即用。本安装器将 EGE
    - 在 **链接器** 输入框添加：
 
      ```text
-     -lgraphics -lgdiplus -lgdi32 -limm32 -lmsimg32 -lole32 -loleaut32 -lwinmm -luuid -mwindows -static
+     -lgraphics -lgdiplus -lgdi32 -limm32 -lmsimg32 -lole32 -loleaut32 -lwinmm -luuid -lmf -lmfplat -lmfreadwrite -lmfuuid -lshlwapi -lpropsys -mwindows -static
      ```
 
 #### ⚙️ 编译器架构设置
@@ -433,7 +443,7 @@ Red Panda C++ 已经内置了 EGE 图形库，开箱即用。本安装器将 EGE
 
 #### 📌 支持版本
 
-- ✅ MinGW-w64 所有版本（32/64 位）
+- ✅ 64 位 MinGW-w64（当前安装包不提供 32 位库）
 - ✅ MSYS2 中的 MinGW
 - ✅ 独立 MinGW 安装
 
@@ -454,7 +464,7 @@ Red Panda C++ 已经内置了 EGE 图形库，开箱即用。本安装器将 EGE
    **手动编译（推荐用于学习）：**
 
    ```bash
-   g++ main.cpp -o main.exe -lgraphics -lgdiplus -lgdi32 -limm32 -lmsimg32 -lole32 -loleaut32 -lwinmm -luuid -mwindows -static
+   g++ main.cpp -o main.exe -lgraphics -lgdiplus -lgdi32 -limm32 -lmsimg32 -lole32 -loleaut32 -lwinmm -luuid -lmf -lmfplat -lmfreadwrite -lmfuuid -lshlwapi -lpropsys -mwindows -static
    ```
 
    **使用 Makefile（推荐用于项目）：**
@@ -464,7 +474,7 @@ Red Panda C++ 已经内置了 EGE 图形库，开箱即用。本安装器将 EGE
    ```makefile
    CXX = g++
    CXXFLAGS = -std=c++11
-   LDFLAGS = -lgraphics -lgdiplus -lgdi32 -limm32 -lmsimg32 -lole32 -loleaut32 -lwinmm -luuid -mwindows -static
+   LDFLAGS = -lgraphics -lgdiplus -lgdi32 -limm32 -lmsimg32 -lole32 -loleaut32 -lwinmm -luuid -lmf -lmfplat -lmfreadwrite -lmfuuid -lshlwapi -lpropsys -mwindows -static
    TARGET = main.exe
    SRCS = main.cpp
    
@@ -618,7 +628,7 @@ int main()
 
 **Q: 如何更新 EGE 到新版本？**
 
-- A: 下载新版安装器，先卸载旧版本，再重新安装
+- A: 支持的 MSVC/MinGW64 可直接重新安装新版；需要先卸载旧版本时，应使用与原版本对应的安装器。建议先备份开发环境。
 
 **Q: 可以在 Visual Studio Code 中使用 EGE 吗？**
 
@@ -639,16 +649,13 @@ int main()
 3. 点击 **"卸载"** 按钮
 4. 等待卸载完成
 
-安装器会自动删除：
+当前安装器仅为受支持的 MSVC、64 位 MinGW 提供自动卸载。卸载前将对计划删除的文件逐一与当前安装包比较二进制内容；如存在不同版本、修改过的文件或无法验证的路径，则取消卸载，不删除任何文件。卸载不会递归删除头文件目录、不会移除与安装包无关的文件，也不会自动恢复被覆盖的旧版。删除失败时尝试从当前安装包恢复已经删除的文件。
 
-- 头文件（`graphics.h`, `ege.h` 等）
-- 库文件（`libgraphics.a` 等）
-- 项目模板（Code::Blocks、Dev-C++）
-- 所有相关文件
+旧版 Dev-C++、MinGW32、旧 Visual Studio 请使用与原安装版本对应的安装器（例如 25.11）；Code::Blocks、Red Panda、CLion 的内置库或模板没有独立的归属记录，当前版本保留它们的安装功能，但不提供自动卸载。需要移除时请先备份并参照对应 IDE 和原安装版本的说明，避免误删内置文件。
 
 ### 手动卸载
 
-如果安装器不可用，可以手动删除以下文件：
+如果安装器不可用，可在备份后按原安装版本文件清单逐一核对，仅移除确认属于 EGE 的文件。以下是常见位置，不应按通配符批量删除：
 
 **Visual Studio:**
 

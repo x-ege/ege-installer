@@ -30,6 +30,7 @@
 		</Build>
 		<Compiler>
 			<Add option="-Wall" />
+			<Add option="-m64" />
 		</Compiler>
 		<Linker>
 			<Add option="-mwindows" />
@@ -43,6 +44,12 @@
 			<Add library="oleaut32" />
 			<Add library="winmm" />
 			<Add library="uuid" />
+			<Add library="mf" />
+			<Add library="mfplat" />
+			<Add library="mfreadwrite" />
+			<Add library="mfuuid" />
+			<Add library="shlwapi" />
+			<Add library="propsys" />
 		</Linker>
 		<Unit filename="main.cpp" />
 		<Extensions />

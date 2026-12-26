@@ -614,7 +614,7 @@ var Installer = (function () {
   // IDE 类型到库目录的映射
   var libDirMapping = {
     "vs": function (ide) {
-      // VS2017+ 统一使用 msvc 目录（xege-sdk 已合并库文件以减少体积）
+      // MSVC v142 14.29.30133+ 统一使用 msvc 目录（xege-sdk 已合并库文件以减少体积）
       return {
         "x86": "msvc",
         "x64": "msvc"
@@ -622,18 +622,15 @@ var Installer = (function () {
     },
     "vs-legacy": function (ide) {
       // VS2010~VS2015 已不再支持（supported: false，正常流程不会走到这里）
-      log("  警告: " + ide.name + " 已不被支持，请升级到 VS2017+", "warning");
+      log("  警告: " + ide.name + " 已不被支持，请升级到 MSVC 14.29.30133 或更新版本", "warning");
       return {
         "x86": "msvc",
         "x64": "msvc"
       };
     },
     "mingw": function (ide) {
-      if (ide.name.indexOf("64") >= 0) {
-        return { "x64": "mingw64" };
-      } else {
-        return { "x86": "mingw32" };
-      }
+      // getInstallIssue requires the actual installed x64 GCC target layout.
+      return { "default": "mingw64" };
     },
     "redpanda": function (ide) {
       // Red Panda 使用专用的 redpanda 目录
@@ -647,8 +644,8 @@ var Installer = (function () {
       return { "default": "codeblocks" };
     },
     "clion": function (ide) {
-      // CLion 使用与 Red Panda 相同的库版本
-      return { "default": "redpanda" };
+      // CLion GCC13.1 uses its own ABI-matched archive.
+      return { "default": "clion" };
     }
   };
 
@@ -850,11 +847,172 @@ var Installer = (function () {
   }
 
   /**
+   * Resolve all source/destination library directories before writing anything.
+   * Only MSVC uses architecture subdirectories in the current SDK.
+   */
+  function getLibraryDirectory(ide, arch, libDir, egeLibsPath) {
+    var src = egeLibsPath + "\\lib\\" + libDir;
+    if (arch !== "default") {
+      src += "\\" + arch;
+    }
+
+    var dest = ide.libPath;
+    if (ide.type.indexOf("vs") >= 0) {
+      if (arch === "x64" && !fso.FolderExists(dest + "\\x64") &&
+          fso.FolderExists(dest + "\\amd64")) {
+        dest += "\\amd64";
+      } else {
+        dest += "\\" + arch;
+      }
+    }
+    return { src: src, dest: dest };
+  }
+
+  function hasLibraryFile(path) {
+    return fso.FileExists(path) && fso.GetFile(path).Size > 0;
+  }
+
+  // Check version at the mutation boundary as well as in detector/UI.
+  // Refuse an unknown, v141, or earlier-v142 linker instead of guessing based
+  // on the host VS IDE year. A newer IDE may still contain an old toolset.
+  function isMsvcVersionSupported(version) {
+    var match = /^(\d+)\.(\d+)\.(\d+)(?:\.\d+)?$/.exec(version || "");
+    if (!match) return false;
+    var major = parseInt(match[1], 10), minor = parseInt(match[2], 10), patch = parseInt(match[3], 10);
+    return major > 14 || (major === 14 && (minor > 29 || (minor === 29 && patch >= 30133)));
+  }
+
+  /**
+   * Check per-IDE support and completeness before touching existing headers,
+   * templates or binaries. A disabled/failed install must leave the IDE intact.
+   */
+  function getInstallIssue(ide, egeLibsPath) {
+    try {
+      if (!ide || !ide.found) return "未检测到开发环境";
+      if (ide.type === "vs-legacy" || (ide.type === "vs" &&
+          (ide.supported === false || !isMsvcVersionSupported(ide.msvcVersion)))) {
+        return "当前 SDK 需 MSVC 14.29.30133 (v142) 或更新链接器；旧工具链请使用对应旧版安装器（如 25.11）";
+      }
+      if (ide.supported === false) return "此开发环境不受支持";
+      if (ide.type === "devcpp") {
+        return "本版 SDK 不再提供 Dev-C++ 专用库，请使用旧版 SDK";
+      }
+      if (ide.type !== "vs" && ide.type !== "mingw" && /(^|\\)(mingw32|i686[^\\]*)(\\|$)/i.test(ide.libPath || "")) {
+        return "本版仅提供 64 位 MinGW 库";
+      }
+
+      // Required project template sources are checked before any library,
+      // header or template writes (including the template-only path).
+      if (ide.type === "codeblocks") {
+        var templateRoot = getTemplatePath("codeblocks");
+        var templateFiles = ["EGE_Project.template", "EGE_Project.cbp", "main.cpp"];
+        for (var tf = 0; tf < templateFiles.length; tf++) {
+          if (!hasLibraryFile(templateRoot + "\\" + templateFiles[tf])) {
+            return "Code::Blocks 项目模板缺失或为空: " + templateFiles[tf];
+          }
+        }
+      }
+
+      // Code::Blocks with no bundled compiler can install templates only.
+      // A partially detected compiler is not a valid library target.
+      if (ide.type === "codeblocks" && !ide.includePath && !ide.libPath) return "";
+      if (ide.type === "codeblocks" && (!ide.includePath || !ide.libPath)) {
+        return "Code::Blocks 编译器目录不完整，请修复工具链";
+      }
+
+      // Dedicated archives are built for these bundled 64-bit GCC versions.
+      // Determine the actual compiler root without executing user-selected code
+      // in the elevated installer. Unknown/multiple toolsets fail closed.
+      var gccVariants = { "redpanda": "11.4.0", "clion": "13.1.0", "codeblocks": "14.2.0" };
+      if (ide.type === "mingw") {
+        var genericRoot = fso.GetParentFolderName(ide.libPath || "");
+        if (!genericRoot || fso.GetParentFolderName(ide.includePath || "").toLowerCase() !== genericRoot.toLowerCase()) {
+          return "编译器 include/lib 路径不匹配";
+        }
+        // Do not run user-selected gcc.exe in an elevated installer. Inspect
+        // the installed GCC target tree and its libgcc.a instead of the name
+        // or installation path. Mixed/unknown target layouts fail closed.
+        var genericTargets = getSubFolders(genericRoot + "\\lib\\gcc");
+        if (genericTargets.length !== 1 || fso.GetFileName(genericTargets[0]).toLowerCase() !== "x86_64-w64-mingw32") {
+          return "本版仅提供 64 位 MinGW 库；无法确认唯一 x86_64-w64-mingw32 GCC 目标";
+        }
+        var genericVersions = getSubFolders(genericTargets[0]);
+        if (genericVersions.length !== 1 || !hasLibraryFile(genericVersions[0] + "\\libgcc.a")) {
+          return "无法确认唯一完整的 MinGW GCC 版本";
+        }
+        var metadataRoot = egeLibsPath + "\\lib\\mingw64";
+        var targetFile = metadataRoot + "\\compiler-target.txt";
+        var versionFile = metadataRoot + "\\compiler-version.txt";
+        // Historic payloads need not have metadata. Current package builds
+        // require both. If supplied, both must match the installed target.
+        var actualSdkVersion = (readTextFile(egeLibsPath + "\\version.txt") || "").replace(/^\s+|\s+$/g, "");
+        var actualSdkParts = /^(\d+)\.(\d+)\./.exec(actualSdkVersion);
+        var currentSdk = actualSdkParts && (parseInt(actualSdkParts[1], 10) > 26 ||
+          (parseInt(actualSdkParts[1], 10) === 26 && parseInt(actualSdkParts[2], 10) >= 12));
+        if (currentSdk || fso.FileExists(targetFile) || fso.FileExists(versionFile)) {
+          var expectedTarget = (readTextFile(targetFile) || "").replace(/^\s+|\s+$/g, "");
+          var expectedVersion = (readTextFile(versionFile) || "").replace(/^\s+|\s+$/g, "");
+          if (expectedTarget !== "x86_64-w64-mingw32" || !expectedVersion ||
+              fso.GetFileName(genericVersions[0]) !== expectedVersion) {
+            return "当前 SDK 与 MinGW GCC 目标或版本不匹配；请按 SDK 说明使用匹配工具链";
+          }
+        }
+      }
+      if (gccVariants[ide.type]) {
+        var compiler = fso.GetParentFolderName(ide.libPath || "");
+        if (!compiler || fso.GetParentFolderName(ide.includePath || "").toLowerCase() !== compiler.toLowerCase()) {
+          return "编译器 include/lib 路径不匹配";
+        }
+        var gccRoot = compiler + "\\lib\\gcc\\x86_64-w64-mingw32";
+        var gccVersions = getSubFolders(gccRoot);
+        if (gccVersions.length !== 1 || fso.GetFileName(gccVersions[0]) !== gccVariants[ide.type]) {
+          return "此安装包仅验证 " + ide.type + " 的 64 位 GCC " + gccVariants[ide.type] +
+            "；请使用匹配工具链，或按源码/SDK 说明自行构建";
+        }
+      }
+
+      var mapping = libDirMapping[ide.type];
+      if (!mapping) return "不支持的 IDE 类型: " + ide.type;
+      var srcInclude = egeLibsPath + "\\include";
+      var headers = ["ege.h", "graphics.h", "ege\\types.h", "ege\\stdint.h",
+        "ege\\egecontrolbase.h", "ege\\button.h", "ege\\label.h", "ege\\sys_edit.h",
+        "ege\\fps.h", "ege\\camera_capture.h"];
+      for (var i = 0; i < headers.length; i++) {
+        if (!hasLibraryFile(srcInclude + "\\" + headers[i])) {
+          return "SDK 头文件缺失或为空: " + headers[i];
+        }
+      }
+      if (!isValidInstallPath(ide.includePath) || !fso.FolderExists(ide.includePath) ||
+          !isValidInstallPath(ide.libPath) || !fso.FolderExists(ide.libPath)) {
+        return "IDE 头文件或库目标路径不存在";
+      }
+
+      var dirs = mapping(ide);
+      for (var arch in dirs) {
+        if (!dirs.hasOwnProperty(arch)) continue;
+        var paths = getLibraryDirectory(ide, arch, dirs[arch], egeLibsPath);
+        if (!fso.FolderExists(paths.dest)) return "目标库目录不存在: " + paths.dest;
+        if (ide.type === "vs") {
+          if (!hasLibraryFile(paths.src + "\\graphics.lib") ||
+              !hasLibraryFile(paths.src + "\\graphicsd.lib")) {
+            return "SDK MSVC Release/Debug 库缺失或为空: " + paths.src;
+          }
+        } else {
+          if (!hasLibraryFile(paths.src + "\\libgraphics.a")) {
+            return "SDK 库缺失或为空: " + paths.src;
+          }
+        }
+      }
+      return "";
+    } catch (e) {
+      return "无法验证 SDK 或目标开发环境: " + e.message;
+    }
+  }
+
+  /**
    * 安装库文件到指定 IDE
    */
   function installLibs(ide, egeLibsPath) {
-    var srcLib = egeLibsPath + "\\lib";
-
     log("安装库文件...", "info");
 
     // 根据 IDE 类型确定使用哪个库目录
@@ -871,12 +1029,10 @@ var Installer = (function () {
     var skippedCount = 0;
 
     for (var arch in libDirs) {
-      var srcLibDir = srcLib + "\\" + libDirs[arch];
-
-      // 处理架构子目录
-      if (arch !== "default") {
-        srcLibDir += "\\" + arch;
-      }
+      if (!libDirs.hasOwnProperty(arch)) continue;
+      var paths = getLibraryDirectory(ide, arch, libDirs[arch], egeLibsPath);
+      var srcLibDir = paths.src;
+      var destLibDir = paths.dest;
 
       log("  使用库目录: " + srcLibDir + " (" + libDirs[arch] + "/" + arch + ")", "info");
 
@@ -886,30 +1042,12 @@ var Installer = (function () {
         continue;
       }
 
-      // 确定目标库目录
-      var destLibDir = ide.libPath;
-
       // 安全检查：验证目标路径有效性
-      if (!isValidInstallPath(destLibDir)) {
-        log("  错误: 库文件目标路径无效或为空: [" + (destLibDir || "(空)") + "]", "error");
-        log("  该 IDE 可能未正确配置 lib 路径，请检查 IDE 安装", "error");
+      if (!isValidInstallPath(destLibDir) || !fso.FolderExists(destLibDir)) {
+        log("  错误: 库文件目标路径无效或不存在: [" + (destLibDir || "(空)") + "]", "error");
         hasError = true;
         continue;
       }
-
-      if (ide.type.indexOf("vs") >= 0) {
-        // Visual Studio libs 通常按架构在子目录
-        if (arch === "x86" && fso.FolderExists(ide.libPath + "\\x86")) {
-          destLibDir = ide.libPath + "\\x86";
-        } else if (arch === "x64") {
-          if (fso.FolderExists(ide.libPath + "\\x64")) {
-            destLibDir = ide.libPath + "\\x64";
-          } else if (fso.FolderExists(ide.libPath + "\\amd64")) {
-            destLibDir = ide.libPath + "\\amd64";
-          }
-        }
-      }
-      // Dev-C++ 使用默认的 ide.libPath (MinGW64\lib)，仅支持 64-bit
 
       // 复制库文件
       var libFiles = getFiles(srcLibDir);
@@ -968,8 +1106,8 @@ var Installer = (function () {
     var templateSrc = getTemplatePath("codeblocks");
 
     if (!fso.FolderExists(templateSrc)) {
-      log("  模板目录不存在: " + templateSrc, "warning");
-      return true; // 不影响主安装流程
+      log("  模板目录不存在: " + templateSrc, "error");
+      return false;
     }
 
     // Code::Blocks 模板目录在不同版本/安装方式下可能不同：
@@ -1197,6 +1335,12 @@ var Installer = (function () {
     log("=== 安装到 " + ide.name + " ===", "info");
     log("路径: " + ide.path, "info");
 
+    var issue = getInstallIssue(ide, egeLibsPath);
+    if (issue) {
+      log("拒绝安装（未修改任何文件）: " + issue, "error");
+      return false;
+    }
+
     var baseProgress = (currentIndex / totalCount) * 100;
     var stepProgress = (1 / totalCount) * 100;
     var headersSuccess = true;
@@ -1276,7 +1420,7 @@ var Installer = (function () {
     if (skipLibInstall && ide.type === "codeblocks") {
       overallSuccess = templateSuccess;
     } else {
-      overallSuccess = headersSuccess && libsSuccess;
+      overallSuccess = headersSuccess && libsSuccess && templateSuccess;
     }
 
     if (overallSuccess) {
@@ -1398,111 +1542,139 @@ var Installer = (function () {
     }
   }
 
-  /**
-   * 主卸载函数
-   */
-  function uninstall(selectedIDEs, progressCallback, completeCallback) {
-    logFunc = function (msg, type) {
-      if (typeof log !== "undefined" && window.log) {
-        window.log(msg, type);
+  // Older installers did not record ownership. Never remove a whole include
+  // directory or guess which version belongs to an installed compiler.
+  function getUninstallIssue(ide, egeLibsPath) {
+    if (!ide || !ide.found) return "未检测到开发环境";
+    if (ide.supported === false || ide.type === "vs-legacy" ||
+        (ide.type === "vs" && !isMsvcVersionSupported(ide.msvcVersion)) ||
+        ide.type === "devcpp") {
+      return "旧工具链请使用与已安装版本对应的旧版安装器（如 25.11）";
+    }
+    if (ide.type !== "vs" && ide.type !== "mingw") {
+      return "此 IDE 的内置库或项目模板缺少独立归属记录，请使用对应版本安装器手动处理";
+    }
+    return getInstallIssue(ide, egeLibsPath);
+  }
+
+  // Compare the actual binary contents, not names, timestamps, or file sizes.
+  // ADODB.Stream is available to the Windows JScript host; errors fail closed.
+  function sameFileContents(src, dest) {
+    if (fso.GetFile(src).Size !== fso.GetFile(dest).Size) return false;
+    var a = null, b = null;
+    try {
+      a = new ActiveXObject("ADODB.Stream");
+      b = new ActiveXObject("ADODB.Stream");
+      a.Type = 1; b.Type = 1;
+      a.Open(); b.Open();
+      a.LoadFromFile(src); b.LoadFromFile(dest);
+      while (!a.EOS) {
+        var x = new VBArray(a.Read(65536)).toArray();
+        var y = new VBArray(b.Read(65536)).toArray();
+        if (x.length !== y.length) return false;
+        for (var i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
       }
+      return b.EOS;
+    } finally {
+      if (a) try { a.Close(); } catch (e1) {}
+      if (b) try { b.Close(); } catch (e2) {}
+    }
+  }
+
+  // Do not follow directory junctions or symlinks outside the intended IDE.
+  function validateUninstallPath(path) {
+    var parent = path;
+    while (parent && fso.FolderExists(parent)) {
+      if ((fso.GetFolder(parent).Attributes & 1024) !== 0) {
+        throw new Error("拒绝通过重解析点卸载: " + parent);
+      }
+      var next = fso.GetParentFolderName(parent);
+      if (!next || next === parent) break;
+      parent = next;
+    }
+  }
+
+  function buildUninstallPlan(ide, sdk) {
+    var issue = getUninstallIssue(ide, sdk);
+    if (issue) throw new Error(issue);
+    var plan = [];
+    function add(src, dest) {
+      if (!fso.FileExists(dest)) return;
+      validateUninstallPath(fso.GetParentFolderName(dest));
+      if ((fso.GetFile(dest).Attributes & 1024) !== 0 || !sameFileContents(src, dest)) {
+        throw new Error("文件与本安装器版本不一致，未删除任何文件；请使用对应版本安装器: " + dest);
+      }
+      plan.push({ src: src, dest: dest });
+    }
+    function addHeaders(src, dest) {
+      var entries = fso.GetFolder(src);
+      var files = new Enumerator(entries.Files);
+      for (; !files.atEnd(); files.moveNext()) {
+        var path = files.item().Path;
+        add(path, dest + "\\" + fso.GetFileName(path));
+      }
+      var folders = new Enumerator(entries.SubFolders);
+      for (; !folders.atEnd(); folders.moveNext()) {
+        var path = folders.item().Path;
+        addHeaders(path, dest + "\\" + fso.GetFileName(path));
+      }
+    }
+    var headers = sdk + "\\include";
+    add(headers + "\\ege.h", ide.includePath + "\\ege.h");
+    add(headers + "\\graphics.h", ide.includePath + "\\graphics.h");
+    addHeaders(headers + "\\ege", ide.includePath + "\\ege");
+    var mapping = libDirMapping[ide.type](ide);
+    for (var arch in mapping) {
+      if (!mapping.hasOwnProperty(arch)) continue;
+      var paths = getLibraryDirectory(ide, arch, mapping[arch], sdk);
+      var files = new Enumerator(fso.GetFolder(paths.src).Files);
+      for (; !files.atEnd(); files.moveNext()) {
+        var path = files.item().Path;
+        var filename = fso.GetFileName(path);
+        if (isValidLibraryFile(filename)) add(path, paths.dest + "\\" + filename);
+      }
+    }
+    return plan;
+  }
+
+  /** Uninstall only files identical to this package; preserve all others. */
+  function uninstall(selectedIDEs, progressCallback, completeCallback, customLibsPath) {
+    logFunc = function (msg, type) {
+      if (typeof log !== "undefined" && window.log) window.log(msg, type);
     };
-
-    log("=== 开始卸载 EGE ===", "info");
-    log("", "");
-
-    var totalCount = selectedIDEs.length;
-    var successCount = 0;
-    var failCount = 0;
-
+    var sdk = customLibsPath || getEgeLibsPath();
+    var successCount = 0, failCount = 0;
     for (var i = 0; i < selectedIDEs.length; i++) {
-      var ide = selectedIDEs[i];
-
-      log("", "");
-      log("=== 从 " + ide.name + " 卸载 ===", "info");
-
-      var ideSuccess = true;
-
-      // 卸载头文件
-      progressCallback((i / totalCount) * 100, "正在卸载 " + ide.name + "...");
-
+      var ide = selectedIDEs[i], removed = [];
       try {
-        var headerFiles = ["ege.h", "graphics.h"];
-        for (var j = 0; j < headerFiles.length; j++) {
-          var headerPath = ide.includePath + "\\" + headerFiles[j];
-          if (fso.FileExists(headerPath)) {
-            fso.DeleteFile(headerPath, true);
-            log("  删除头文件: " + headerPath, "success");
-          }
+        var plan = buildUninstallPlan(ide, sdk);
+        for (var j = 0; j < plan.length; j++) {
+          var entry = plan[j];
+          if (dryRunMode) continue;
+          // Recheck immediately before each deletion. Restore earlier entries
+          // from the known identical package if deletion fails partway through.
+          if (!sameFileContents(entry.src, entry.dest)) throw new Error("文件在卸载期间发生变化: " + entry.dest);
+          fso.DeleteFile(entry.dest, true);
+          removed.push(entry);
+          log("  删除: " + entry.dest, "success");
         }
-
-        // 删除 ege 子目录
-        var egeSubDir = ide.includePath + "\\ege";
-        if (fso.FolderExists(egeSubDir)) {
-          fso.DeleteFolder(egeSubDir, true);
-          log("  删除目录: " + egeSubDir, "success");
-        }
-
-        // 卸载库文件（根据 IDE 类型）
-        var mapping = libDirMapping[ide.type];
-        if (mapping) {
-          var libDirs = mapping(ide);
-          for (var arch in libDirs) {
-            var destLibDir = ide.libPath;
-
-            if (ide.type.indexOf("vs") >= 0) {
-              // Visual Studio 架构处理
-              if (arch === "x64") {
-                if (fso.FolderExists(ide.libPath + "\\x64")) {
-                  destLibDir = ide.libPath + "\\x64";
-                } else if (fso.FolderExists(ide.libPath + "\\amd64")) {
-                  destLibDir = ide.libPath + "\\amd64";
-                }
-              }
-            }
-            // Dev-C++ 仅支持 64-bit，使用默认 libPath
-
-            // 删除 graphics.lib/libgraphics.a
-            var libPatterns = ["graphics.lib", "graphicsd.lib", "libgraphics.a"];
-            for (var k = 0; k < libPatterns.length; k++) {
-              var libPath = destLibDir + "\\" + libPatterns[k];
-              if (fso.FileExists(libPath)) {
-                fso.DeleteFile(libPath, true);
-                log("  删除库文件: " + libPath, "success");
-              }
-            }
-          }
-        }
-
-        // 为 CodeBlocks 卸载项目模板
-        if (ide.type === "codeblocks") {
-          uninstallCodeBlocksTemplate(ide);
-        }
-
-        // 为 Dev-C++ 卸载项目模板
-        if (ide.type === "devcpp") {
-          uninstallDevCppTemplate(ide);
-        }
-
-        log(ide.name + " 卸载完成", "success");
         successCount++;
       } catch (e) {
-        log("从 " + ide.name + " 卸载时出错: " + e.message, "error");
         failCount++;
+        log("卸载失败: " + e.message, "error");
+        for (var k = removed.length - 1; k >= 0; k--) {
+          var old = removed[k];
+          if (fso.FileExists(old.dest) || !copyFile(old.src, old.dest, false)) {
+            log("恢复失败，请重新安装当前版本: " + old.dest, "error");
+          } else {
+            log("已恢复: " + old.dest, "info");
+          }
+        }
       }
-
-      progressCallback(((i + 1) / totalCount) * 100, "已完成 " + (i + 1) + "/" + totalCount);
+      progressCallback(((i + 1) / selectedIDEs.length) * 100, "已完成 " + (i + 1) + "/" + selectedIDEs.length);
     }
-
-    log("", "");
-    log("=== 卸载结束 ===", "info");
-    log("成功: " + successCount + ", 失败: " + failCount, successCount > 0 ? "success" : "error");
-
-    if (successCount > 0) {
-      completeCallback(true, "成功从 " + successCount + " 个 IDE 卸载");
-    } else {
-      completeCallback(false, "所有卸载均失败，请检查日志");
-    }
+    completeCallback(successCount > 0 && failCount === 0,
+      "成功: " + successCount + ", 失败: " + failCount + "；请查看日志");
   }
 
   // 公开 API
@@ -1510,6 +1682,8 @@ var Installer = (function () {
     install: install,
     uninstall: uninstall,
     getEgeLibsPath: getEgeLibsPath,
+    getInstallIssue: getInstallIssue,
+    getUninstallIssue: getUninstallIssue,
     getCodeBlocksUserTemplateDir: getCodeBlocksUserTemplateDir,
     copyFile: copyFile,
     copyFolder: copyFolder,

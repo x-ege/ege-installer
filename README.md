@@ -10,8 +10,8 @@ Modern installer for [EGE (Easy Graphics Engine)](https://github.com/x-ege/xege)
 ## ✨ Features
 
 - 🔍 **Smart Detection** - Automatically detects installed IDEs using registry, vswhere, and filesystem scanning
-- 🎯 **Wide Compatibility** - Supports Visual Studio, MinGW, Red Panda, Dev-C++, Code::Blocks, CLion
-- 🔄 **Install & Uninstall** - One-click installation and removal with complete cleanup support
+- 🎯 **Wide Compatibility** - Supports Visual Studio, 64-bit MinGW, Red Panda, Code::Blocks, CLion
+- 🔄 **Install & Uninstall** - One-click installation; safe MSVC/MinGW64 removal only for byte-identical current-version files. Legacy/builtin/template IDEs require their original installer or manual review.
 - 📦 **Project Templates** - Pre-configured CodeBlocks project templates with automatic linker setup
 - 📚 **Usage Guide** - Interactive usage instructions displayed after installation
 - 🔎 **Manual Scan** - Recursively scan directories to find MinGW installations (depth: 7 layers)
@@ -24,12 +24,20 @@ Modern installer for [EGE (Easy Graphics Engine)](https://github.com/x-ege/xege)
 
 | IDE | Detection Methods | Library Support | Notes |
 | ----- | ------------------ | ----------------- | ------- |
-| **Visual Studio** | vswhere + Registry | VS 2017-2026 | x86/x64 auto-detection, VS2017+ use unified msvc library |
-| **MinGW-w64** | Filesystem Scan | MSYS2, Standalone | Support for 32/64-bit variants |
-| **Red Panda C++** | Predefined Paths | Dedicated Library | Independent IDE with built-in MinGW |
-| **CLion** | Toolbox + Direct Install | Shared with Red Panda | Toolbox/Direct installation |
-| **Dev-C++** | Predefined Paths | Embarcadero, Legacy | 64-bit only, standard variants |
-| **[Code::Blocks](https://www.codeblocks.org/downloads/binaries/)** | Predefined Paths | Latest | MinGW bundled version |
+| **Visual Studio** | vswhere + Registry | VS 2019-2026 (MSVC 14.29.30133+) | x86/x64 auto-detection, requires final linker >=14.29.30133 (v142) |
+| **MinGW-w64** | Filesystem Scan | MSYS2, Standalone | 64-bit only in the current SDK |
+| **Red Panda C++** | Predefined Paths | Dedicated GCC11.4 library | Matching 64-bit bundled compiler |
+| **CLion** | Toolbox + Direct Install | Dedicated GCC13.1 library | Toolbox/Direct installation |
+| **Dev-C++** | Predefined Paths | Historical SDK only | Detected, but current installer will not overwrite this environment |
+| **[Code::Blocks](https://www.codeblocks.org/downloads/binaries/)** | Predefined Paths | Dedicated GCC14.2 library | Matching 64-bit bundled compiler |
+
+Dedicated bundled-IDE libraries are built for Red Panda GCC 11.4.0, CLion GCC 13.1.0, and Code::Blocks GCC 14.2.0 (64-bit). The installer verifies the matching GCC directory; standalone MinGW must have a single x86_64-w64-mingw32 GCC target and match packaged GCC version metadata when present. It does not execute compilers in the elevated HTA; use the SDK CMake selector for full ABI checks. Other toolsets must use a compatible standalone toolchain or build from source. IDE-native project templates/plugins are not installed by this installer except for the Code::Blocks templates.
+
+The current unified MSVC archive was built with v142 (14.29.30133); the actual final linker must be at least that recent. Standalone VS2017/v141 and older v142 servicing versions are blocked. See [Microsoft binary compatibility](https://learn.microsoft.com/en-us/cpp/porting/binary-compat-2015-2017).
+
+The 26.12 package includes the exact SDK license, third-party notices, license texts and corresponding source archive. Click **许可证与源码** to retain the redistribution material before the temporary installer exits.
+
+The installer validates the target and checks the required SDK headers and Release/Debug libraries before installing. The current Windows-only package contains the five library families shown below; Dev-C++ and 32-bit MinGW remain available through older SDK releases, not this package.
 
 ## 📦 Tech Stack
 
@@ -98,7 +106,7 @@ mshta.exe .\src\setup.hta
 # Build with EGE library version (from xege_libs/version.txt)
 .\scripts\build.ps1
 
-# Build with custom version (override version.txt)
+# Build with a custom installer display version (does not alter actual SDK payload)
 .\scripts\build.ps1 -Version "1.2.3"
 
 # Build with custom library path (CI)
@@ -114,7 +122,8 @@ mshta.exe .\src\setup.hta
 
 1. `-Version` parameter (manual override)
 2. `xege_libs/version.txt` (EGE library version)
-3. Fallback to `1.0.0` if version.txt not found
+
+The actual SDK version always comes from a readable, valid SDK `version.txt`; an invalid or missing file fails packaging. A display override changes the installer label/filename only, never the SDK library family or corresponding-source archive selected.
 
 **Output**: `dist/ege-installer-<version>.exe` (~20 MB)
 
@@ -188,15 +197,24 @@ xege_libs/
 │   ├── graphics.h
 │   └── ege/              # EGE internal headers
 ├── lib/
-│   ├── msvc/             # Visual Studio 2017-2026 (unified)
+│   ├── msvc/             # Visual Studio 2019-2026（MSVC 14.29.30133 或更新工具集） (unified)
 │   │   ├── x64/
 │   │   └── x86/
-│   ├── mingw32/          # MinGW 32-bit
 │   ├── mingw64/          # MinGW 64-bit
-│   ├── redpanda/         # Red Panda & CLion
-│   ├── devcpp/           # Dev-C++
+│   ├── redpanda/         # Red Panda GCC11.4
+│   ├── clion/            # CLion GCC13.1
 │   └── codeblocks/       # Code::Blocks
 ```
+
+## 🧪 Installer contract tests
+
+Run the mock filesystem / UI contract tests with Node.js 20+ (no dependencies):
+
+```sh
+node --test tests/installer-contract.test.js
+```
+
+These tests do not replace a Windows HTA / NSIS GUI installation test.
 
 ## 🔍 Manual Scan Feature
 

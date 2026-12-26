@@ -12,7 +12,7 @@ var Detector = (function () {
     { name: "Visual Studio 2026", version: "18.0", regKey: "18.0", year: "2026", supported: true },
     { name: "Visual Studio 2022", version: "17.0", regKey: "17.0", year: "2022", supported: true },
     { name: "Visual Studio 2019", version: "16.0", regKey: "16.0", year: "2019", supported: true },
-    { name: "Visual Studio 2017", version: "15.0", regKey: "15.0", year: "2017", supported: true },
+    { name: "Visual Studio 2017", version: "15.0", regKey: "15.0", year: "2017", supported: false },
     { name: "Visual Studio 2015", version: "14.0", regKey: "14.0", year: "2015", supported: false },
     { name: "Visual Studio 2013", version: "12.0", regKey: "12.0", year: "2013", supported: false },
     { name: "Visual Studio 2012", version: "11.0", regKey: "11.0", year: "2012", supported: false },
@@ -194,6 +194,15 @@ var Detector = (function () {
     return null;
   }
 
+  // The unified SDK is built by MSVC 14.29.30133 (v142). Microsoft requires
+  // the final linker to be at least as recent as every input object/library.
+  function isMsvcVersionSupported(version) {
+    var match = /^(\d+)\.(\d+)\.(\d+)(?:\.\d+)?$/.exec(version || "");
+    if (!match) return false;
+    var major = parseInt(match[1], 10), minor = parseInt(match[2], 10), patch = parseInt(match[3], 10);
+    return major > 14 || (major === 14 && (minor > 29 || (minor === 29 && patch >= 30133)));
+  }
+
   /**
    * 使用 vswhere 检测 Visual Studio 2017+
    * 会扫描每个 VS 实例中安装的所有 MSVC 工具集版本
@@ -327,7 +336,7 @@ var Detector = (function () {
                 vsYear: vsYear,
                 type: "vs",
                 found: found,
-                supported: isSupported,
+                supported: isMsvcVersionSupported(msvcVer.name),
                 msvcVersion: msvcVer.name,
                 msvcPath: msvcVer.path,
                 toolset: toolsetInfo ? toolsetInfo.toolset : null,
@@ -348,7 +357,7 @@ var Detector = (function () {
               year: vsYear,
               type: "vs",
               found: legacyFound,
-              supported: isSupported,
+              supported: false,
               includePath: legacyFound ? legacyInclude : "",
               libPath: legacyFound ? legacyLib : ""
             });
@@ -389,7 +398,7 @@ var Detector = (function () {
               year: vs.year,
               type: "vs-legacy",
               found: true,
-              supported: vs.supported !== false,
+              supported: false,
               includePath: vcPath + "\\include",
               libPath: vcPath + "\\lib"
             });
@@ -891,6 +900,7 @@ var Detector = (function () {
   // 公开 API
   return {
     detectAll: detectAll,
+    isMsvcVersionSupported: isMsvcVersionSupported,
     detectVS: function () {
       return detectVSWithVswhere().concat(detectVSFromRegistry());
     },

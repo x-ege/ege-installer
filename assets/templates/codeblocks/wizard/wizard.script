@@ -18,8 +18,8 @@ function BeginWizard()
 
     Wizard.AddInfoPage(_T("EGEIntro"), intro_msg);
     Wizard.AddProjectPathPage();
-    // Allow any valid compiler (not just gcc*) to avoid path configuration issues
-    Wizard.AddCompilerPage(_T(""), _T("*"), true, true);
+    // This project uses MinGW-w64 linker flags and GNU static libraries.
+    Wizard.AddCompilerPage(_T("gcc"), _T("gcc*"), true, true);
 }
 
 function GetFilesDir()
@@ -29,18 +29,13 @@ function GetFilesDir()
 
 function SetupProject(project)
 {
-    // Compiler warnings - add appropriate options based on compiler type
-    // This avoids the "wizard doesn't know how to setup warning flags" error
     local compilerID = Wizard.GetCompilerID();
-    if (GetCompilerFactory().CompilerInheritsFrom(compilerID, _T("gcc")) ||
-        GetCompilerFactory().CompilerInheritsFrom(compilerID, _T("clang")))
+    if (!GetCompilerFactory().CompilerInheritsFrom(compilerID, _T("gcc")))
     {
-        project.AddCompilerOption(_T("-Wall"));
+        return false;
     }
-    else if (GetCompilerFactory().CompilerInheritsFrom(compilerID, _T("msvc")))
-    {
-        project.AddCompilerOption(_T("/W3"));
-    }
+    project.AddCompilerOption(_T("-Wall"));
+    project.AddCompilerOption(_T("-m64"));
 
     // Linker options (EGE required libraries)
     project.AddLinkerOption(_T("-mwindows"));
@@ -55,6 +50,12 @@ function SetupProject(project)
     project.AddLinkLib(_T("oleaut32"));
     project.AddLinkLib(_T("winmm"));
     project.AddLinkLib(_T("uuid"));
+    project.AddLinkLib(_T("mf"));
+    project.AddLinkLib(_T("mfplat"));
+    project.AddLinkLib(_T("mfreadwrite"));
+    project.AddLinkLib(_T("mfuuid"));
+    project.AddLinkLib(_T("shlwapi"));
+    project.AddLinkLib(_T("propsys"));
 
     // Debug target
     local target = project.GetBuildTarget(Wizard.GetDebugName());
