@@ -141,7 +141,7 @@ if (-not $Version) {
     $VersionSource = "parameter (display only)"
 }
 
-# Current 26.12 distribution carries its independent CLion archive and
+# Starting with 26.12, the distribution carries its independent CLion archive and
 # exact redistribution/source notices regardless of the installer label.
 $LegalFiles = @("LICENSE", "THIRD_PARTY_NOTICES.md", "source-commit.txt", "source-submodules.txt")
 $LegalDirs = @("licenses", "source")

@@ -35,7 +35,7 @@ Dedicated bundled-IDE libraries are built for Red Panda GCC 11.4.0, CLion GCC 13
 
 The current unified MSVC archive was built with v142 (14.29.30133); the actual final linker must be at least that recent. Standalone VS2017/v141 and older v142 servicing versions are blocked. See [Microsoft binary compatibility](https://learn.microsoft.com/en-us/cpp/porting/binary-compat-2015-2017).
 
-The 26.12 package includes the exact SDK license, third-party notices, license texts and corresponding source archive. Click **许可证与源码** to retain the redistribution material before the temporary installer exits.
+Starting with 26.12, the package includes the exact SDK license, third-party notices, license texts and corresponding source archive. Click **许可证与源码** to retain the redistribution material before the temporary installer exits.
 
 The installer validates the target and checks the required SDK headers and Release/Debug libraries before installing. The current Windows-only package contains the five library families shown below; Dev-C++ and 32-bit MinGW remain available through older SDK releases, not this package.
 

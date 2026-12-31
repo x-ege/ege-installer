@@ -25,6 +25,7 @@ try {
         }
     }
     function Test-Payload([string]$InputRoot,[string]$Display,[bool]$Current,[bool]$UseDefault=$false) {
+        $sourceVersion = (Get-Content -LiteralPath (Join-Path $InputRoot "version.txt") -Raw).Trim()
         if ($UseDefault) {
             & $build -XegeLibsPath $InputRoot
         } else {
@@ -32,6 +33,14 @@ try {
         }
         $exe = Join-Path $work "dist\ege-installer-$Display.exe"
         if (!(Test-Path -LiteralPath $exe)) { throw "Installer not produced: $exe" }
+        $numeric = if ($UseDefault) { [version]$sourceVersion } else { [version]"26.12.0.0" }
+        $expectedBuild = if ($numeric.Build -lt 0) { 0 } else { $numeric.Build }
+        $expectedRevision = if ($numeric.Revision -lt 0) { 0 } else { $numeric.Revision }
+        $pe = (Get-Item -LiteralPath $exe).VersionInfo
+        if ($pe.ProductMajorPart -ne $numeric.Major -or $pe.ProductMinorPart -ne $numeric.Minor -or
+            $pe.ProductBuildPart -ne $expectedBuild -or $pe.ProductPrivatePart -ne $expectedRevision) {
+            throw "Wrong PE numeric product version for display $Display"
+        }
         $out = Join-Path $work ("extracted-" + $Display + "-" + [Guid]::NewGuid())
         & $sevenZip x -y "-o$out" $exe | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Archive extraction failed: $exe" }
@@ -48,7 +57,7 @@ try {
         if ($Current) {
             foreach ($file in @("LICENSE","THIRD_PARTY_NOTICES.md","source-commit.txt","source-submodules.txt",
                 "lib\clion\libgraphics.a","lib\mingw64\compiler-target.txt","lib\mingw64\compiler-version.txt",
-                "source\xege-26.12.0-source.tar.gz")) {
+                "source\xege-$sourceVersion-source.tar.gz")) {
                 Assert-SameFile (Join-Path $InputRoot $file) (Join-Path $libs $file)
             }
             foreach ($file in Get-ChildItem -LiteralPath (Join-Path $InputRoot 'licenses') -Recurse -File) {
@@ -61,7 +70,8 @@ try {
         Write-Host "PASS source=$((Get-Content (Join-Path $InputRoot 'version.txt') -Raw).Trim()) display=$Display"
     }
 
-    Test-Payload $SdkRoot "26.12.0" $true $true
+    $currentVersion = (Get-Content -LiteralPath (Join-Path $SdkRoot "version.txt") -Raw).Trim()
+    Test-Payload $SdkRoot $currentVersion $true $true
     foreach ($display in @("1.2.3","26.12.1","26.12.0-pr16")) {
         Test-Payload $SdkRoot $display $true
     }
